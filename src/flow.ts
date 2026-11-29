@@ -60,8 +60,42 @@ async function clearBackdrops(page: Page): Promise<void> {
   }
 }
 
-// The agent's switch was renamed "Agent" -> "Flow Agent" (seen 2026-11-21); either name, and nothing else, is it.
-const agentToggle = (page: Page) => page.getByRole("button", { name: /^(Flow )?Agent$/ });
+// Flow's agent switch comes in several shapes at once, account by account (Google rolls UI changes out gradually):
+// - a button "Agent" (until 2026-11), then "Flow Agent" (mapped here 2026-11-21), state in aria-pressed;
+// - a button or switch named for what a click does, "Turn on Flow Agent" / "Turn off Flow Agent" (#37, PR #38);
+// - NO switch at all, with the ordinary composer (Settings trigger, Start generation) showing (#43): plain mode.
+// The lookup never waits - a locator that matches nothing used to sit out Playwright's 30 s default on every job.
+const agentToggle = (page: Page) =>
+  page
+    .getByRole("button", { name: /^((Flow )?Agent|Turn (on|off) Flow Agent)$/ })
+    .or(page.getByRole("switch", { name: /^((Flow )?Agent|Turn (on|off) Flow Agent)$/ }))
+    .first();
+
+// With the agent moved into its side panel ("Use side panel"), the bottom bar and its switch are gone until the panel
+// is closed (#24, reported live on Windows): close it so the switch can be found.
+async function closeAgentSidePanel(page: Page): Promise<void> {
+  const close = page.locator("flow-agent-panel").getByRole("button", { name: "Close", exact: true });
+  if (await close.isVisible().catch(() => false)) {
+    await close.click({ timeout: 5000 }).catch(() => {});
+    await pause(page, 800);
+  }
+}
+
+// true / false = the switch and its state; null = this layout has no agent switch at all.
+async function agentIsOn(page: Page): Promise<boolean | null> {
+  let toggle = agentToggle(page);
+  if (!(await toggle.isVisible().catch(() => false))) {
+    await closeAgentSidePanel(page);
+    toggle = agentToggle(page);
+    if (!(await toggle.isVisible().catch(() => false))) return null;
+  }
+  const state = (await toggle.getAttribute("aria-pressed", { timeout: 2000 }).catch(() => null)) ?? (await toggle.getAttribute("aria-checked", { timeout: 2000 }).catch(() => null));
+  if (state === "true" || state === "false") return state === "true";
+  const name = ((await toggle.getAttribute("aria-label", { timeout: 2000 }).catch(() => null)) ?? (await toggle.innerText({ timeout: 2000 }).catch(() => ""))).trim();
+  if (/^Turn off/i.test(name)) return true;
+  if (/^Turn on/i.test(name)) return false;
+  return null;
+}
 
 // The agent's own image model, set to the newest Nano Banana like single images. Best effort: a batch never fails over it.
 // Since 2026-11-21 it is a radio group "Model" inside the "Image defaults" sub-panel (radios "🍌 Nano Banana 2.1" ...).
@@ -318,9 +352,20 @@ async function waitForNewMedia(page: Page, before: string[], count: number, time
 
 async function openSettings(page: Page): Promise<void> {
   const probe = page.getByRole("radio", { name: "Image", exact: true });
+  // Some accounts get an agent-first composer with no generation-settings button at all (#24, #18: it is missing, or
+  // present but display:none). Say so at once instead of timing out after 30 s on a button the user cannot see.
+  if (!(await probe.isVisible().catch(() => false)) && !(await settingsTrigger(page).isVisible().catch(() => false))) {
+    await closeAgentSidePanel(page);
+    await settingsTrigger(page).waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+    if (!(await settingsTrigger(page).isVisible().catch(() => false))) {
+      throw new Error(
+        "Flow shows its agent-first composer here: there is no generation-settings button (model, aspect, length) to drive. flow-mcp does not support that layout yet (upstream issue #24). flow_agent_images may still work; otherwise nothing was generated and no credits were spent.",
+      );
+    }
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
     if (await probe.isVisible().catch(() => false)) return;
-    await settingsTrigger(page).click();
+    await settingsTrigger(page).click({ timeout: 8000 });
     await probe.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
   }
   if (!(await probe.isVisible().catch(() => false))) throw new Error("Could not open Flow's generation settings popover.");
@@ -649,17 +694,39 @@ export async function waitForDownloadedFile(page: Page, before: Set<string>, tim
   throw new Error("Flow started the download but no file arrived in either the tool's folder or ~/Downloads.");
 }
 
+// Flow's prompt box floats over the bottom of the grid, so in a short window a tile scrolled "into view" can still
+// sit under it, and a press there lands on the prompt box (mapped live 2026-11-29 on a 929x917 Windows window: the
+// second Ctrl+click of a selection hit div.ingredient-bar-container, so batches would not go into their collection).
+// Scrolls the grid until the point we mean to press really belongs to the tile, and returns that point.
+async function clearPoint(page: Page, tile: Locator, at = 0.4): Promise<{ x: number; y: number } | undefined> {
+  await tile.scrollIntoViewIfNeeded().catch(() => {});
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const box = await tile.boundingBox();
+    if (!box) return undefined;
+    const point = { x: box.x + box.width / 2, y: box.y + box.height * at };
+    const ours = await tile
+      .evaluate((t, p) => {
+        const hit = document.elementFromPoint(p.x, p.y);
+        return !!hit && t.contains(hit);
+      }, point)
+      .catch(() => false);
+    if (ours) return point;
+    // Bring the tile up to just under the top bar, well clear of the prompt box.
+    await page.evaluate((dy) => {
+      const el = document.querySelector(".page-container");
+      if (el) el.scrollTop += dy;
+    }, Math.round(box.y - 140));
+    await pause(page, 400);
+  }
+  return undefined;
+}
+
 // Flow reveals a tile's controls on a genuine pointer move, so the mouse is driven to the tile itself.
 async function hoverTile(page: Page, tile: Locator, settleMs = 900): Promise<void> {
-  await tile.scrollIntoViewIfNeeded();
-  const box = await tile.boundingBox();
-  if (box) {
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await pause(page, settleMs);
-  } else {
-    await tile.hover();
-    await pause(page, settleMs);
-  }
+  const point = await clearPoint(page, tile, 0.5);
+  if (point) await page.mouse.move(point.x, point.y);
+  else await tile.hover();
+  await pause(page, settleMs);
 }
 
 // Chrome's "allowAndName" writes each download under a bare id with NO extension, so there is nothing to copy from
@@ -743,11 +810,11 @@ async function ensureCollection(page: Page, name: string): Promise<Locator> {
 const isSelected = (tile: Locator) => tile.locator(".selected").count().then((n) => n > 0, () => false);
 
 async function selectClick(page: Page, tile: Locator): Promise<void> {
-  await tile.scrollIntoViewIfNeeded().catch(() => {});
-  const box = await tile.boundingBox();
-  if (!box) return;
-  // Upper middle of the tile: clear of the hover buttons in the corners and the title along the bottom.
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.4);
+  // Upper middle of the tile: clear of the hover buttons in the corners and the title along the bottom - and never
+  // under the prompt box.
+  const point = await clearPoint(page, tile);
+  if (!point) return;
+  await page.mouse.move(point.x, point.y);
   await pause(page, 120);
   await page.keyboard.down(SELECT_KEY);
   await page.mouse.down();
@@ -793,11 +860,10 @@ async function selectTiles(page: Page, ids: string[]): Promise<string | undefine
 }
 
 async function dragSelectionTo(page: Page, handle: string, entry: Locator): Promise<void> {
-  const tile = await mediaTile(page, handle).boundingBox();
+  const start = await clearPoint(page, mediaTile(page, handle));
   const target = await entry.boundingBox();
-  if (!tile || !target) throw new CollectionError("The images or the collection were not on screen for the drag.");
-  const x = tile.x + tile.width / 2;
-  const y = tile.y + tile.height * 0.4;
+  if (!start || !target) throw new CollectionError("The images or the collection were not on screen for the drag.");
+  const { x, y } = start;
   await page.mouse.move(x, y);
   await page.keyboard.down(SELECT_KEY);
   await page.mouse.down();
@@ -1165,8 +1231,8 @@ export async function runGeneration(job: Job): Promise<string[]> {
   const s = job.params;
 
   await ensureProjectGrid(page);
-  const agent = agentToggle(page);
-  if ((await agent.getAttribute("aria-pressed")) === "true") await agent.click();
+  // Plain composer wanted: switch the agent off where there is a switch; a layout without one already is plain (#43).
+  if ((await agentIsOn(page)) === true) await setAgentMode(page, false);
   const clear = page.getByRole("button", { name: "Clear prompt" });
   if (await clear.isVisible().catch(() => false)) await clear.click();
 
@@ -1715,14 +1781,21 @@ async function setAgentMode(page: Page, on: boolean): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     await clearBackdrops(page);
     await closeAgentSettings(page);
-    if (((await agent.getAttribute("aria-pressed").catch(() => null)) === "true") === on) return;
+    const state = await agentIsOn(page);
+    if (state === on) return;
+    if (state === null) {
+      // No switch on this layout (#43). Off is what it already is; on cannot be reached from here.
+      if (!on) return;
+      throw new Error("This Flow layout has no Agent switch, so agent mode cannot be turned on from here. Use flow_generate (one scene at a time) instead.");
+    }
     await agent.click({ timeout: 8000 }).catch((err: Error) => {
       const lines = err.message.split("\n").map((l) => l.trim());
       why = (lines.find((l) => /intercepts pointer events|not visible|not enabled|detached|not stable/.test(l)) ?? lines[0]).slice(0, 200);
     });
     await pause(page, 1500);
   }
-  if (((await agent.getAttribute("aria-pressed").catch(() => null)) === "true") !== on) {
+  const final = await agentIsOn(page);
+  if (final !== on && !(final === null && !on)) {
     throw new Error(`Could not switch Agent mode ${on ? "on" : "off"}${why ? ` (${why})` : "; the click landed but the toggle did not change"}.`);
   }
 }

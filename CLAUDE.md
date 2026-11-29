@@ -40,6 +40,27 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   (from-downloads-*), never moved. Before, two unrelated PDFs were moved out of a user's Downloads as scene-NN.bin.
 - projectDir strips leading dots and refuses an empty name, so `project: ".."` no longer resolves outside OUTPUT_ROOT.
 
+## Flow UI variants + covered tiles (2026-11-29, Windows 11, Chrome 158, 929x917 Flow window)
+
+- Google shows accounts different composers at once. agentToggle matches "Agent" / "Flow Agent" / "Turn on|off Flow
+  Agent" (button or switch); agentIsOn reads aria-pressed, aria-checked, then the "Turn off/on" name, and returns null
+  when there is no switch. It never waits: a missing locator used to sit out 30 s on every job (#3, #37, #43).
+  closeAgentSidePanel closes `flow-agent-panel` -> Close first (the side panel hides the switch, #24 comment).
+  No switch = plain mode, carry on (#43). No `Settings trigger` either = the agent-first composer (#24, #18):
+  openSettings throws a clear "not supported yet, nothing spent" in ~10 s. Driving that layout is NOT built.
+- This account (mapped live): `Flow Agent` aria-pressed switch + `Settings trigger` in flow-base-prompt-box; popover
+  as in the 2026-11-21 map plus image Thinking level Low/Medium/High. Tiles now show Download / Trash batch / Reuse
+  prompt on hover, and the collection tile has "Download batch" (not used yet).
+- COVERED TILES: the prompt box floats over the bottom of the grid. In a short window a tile "scrolled into view" is
+  still under it, and the press lands on div.ingredient-bar-container (the second Ctrl+click of a selection did, so
+  agent batches failed "would not go into the collection" on Windows). clearPoint() scrolls .page-container until
+  elementFromPoint at the press point is inside the tile; selectClick, dragSelectionTo and hoverTile use it.
+  Ctrl held via keyboard.down + mouse down/up selects on Windows; mouse.click({ modifiers: ["Control"] }) OPENS the tile.
+- Verified live, 0 credits, scratch project "Nov 29 - 06:18": single image (43 s), 2-image agent batch through a
+  collection ZIP in scene order (122 s), switch hidden as a stand-in for #43 (done, 40 s), switch + settings hidden as
+  a stand-in for #24 (clear refusal, 10 s). Stand-ins: hide.mjs-style Page.addScriptToEvaluateOnNewDocument CSS.
+- flow_new_project ignored `name` (project kept Flow's "Nov 29 - 06:18" title). Not fixed yet.
+
 ## Rules
 
 - Never guess selectors. Map them from the live page (`ariaSnapshot`, DOM dump) before writing driver code.

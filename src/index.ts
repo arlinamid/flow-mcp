@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, type CallToolResult, type InputRequiredResult, type ServerContext } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
+import { TaskCancelled, activeTasks, installTasks, startTask, taskCreatedResult, taskFlavor, type TaskControl } from "./tasks.js";
 import { z } from "zod";
 import { LocalCore, shapes, type Core } from "./core.js";
 import { PLAYBOOK } from "./playbook.js";
@@ -138,6 +139,70 @@ function skillGuide({ name, file }: { name?: string; file?: string }): unknown {
   return { skill: name, file: rel.replace(/\\/g, "/"), text: readFileSync(path, "utf8") };
 }
 
+// ---- Long calls: MCP tasks where the app supports them -----------------------------------------------------------
+// A generation or a render can take minutes. An app that speaks MCP Tasks (the 2026-07-28 extension, or 2025-11-25
+// task calls) gets a task at once and polls it to the end; any other app gets the old behaviour: the answer within
+// about 45 s, or still_working + a task id for flow_wait.
+type JobLike = { id: string; status: string; scene?: string; progress?: string };
+
+function describeJobs(jobs: JobLike[]): string {
+  const done = jobs.filter((j) => j.status === "done").length;
+  const failed = jobs.filter((j) => j.status === "failed").length;
+  const running = jobs.find((j) => j.status === "running");
+  const parts = [`${done} of ${jobs.length} done`];
+  if (failed) parts.push(`${failed} failed`);
+  if (running) parts.push(`${running.scene ?? running.id}: ${running.progress ?? "running"}`);
+  else if (jobs.some((j) => j.status === "queued")) parts.push("waiting in Flow's queue");
+  return parts.join("; ");
+}
+
+// Queued work (generations, edits, agent batches) finishes when its jobs do, so the task follows them to the end and
+// answers with their files. Cancelling stops jobs Flow has not started; one already generating cannot be stopped.
+async function settleJobs(queued: unknown, task: TaskControl): Promise<unknown> {
+  const q = queued as { jobs?: JobLike[] };
+  const ids = (q.jobs ?? []).map((j) => j.id);
+  if (!ids.length) return queued;
+  task.onCancel(async () => {
+    for (const id of ids) await core.cancel({ job_id: id }).catch(() => undefined);
+    task.progress("Cancel asked: jobs not yet started are cancelled; one already generating in Flow finishes.");
+  });
+  for (;;) {
+    const waited = (await core.wait({ job_ids: ids, timeout_seconds: 40 })) as { finished: boolean; jobs: JobLike[] };
+    task.progress(describeJobs(waited.jobs));
+    if (waited.finished) {
+      if (task.signal.aborted && waited.jobs.every((j) => j.status === "cancelled")) throw new TaskCancelled("Cancelled before Flow started on it; nothing was spent.");
+      return { ...q, ...waited };
+    }
+  }
+}
+
+function background(
+  server: McpServer,
+  ctx: ServerContext,
+  tool: string,
+  pollIntervalMs: number,
+  run: (task?: TaskControl) => Promise<unknown>,
+): Promise<CallToolResult> {
+  const flavor = taskFlavor(server, ctx);
+  if (!flavor) return reply(patient(tool, run(undefined), ctx));
+  const record = startTask(tool, flavor, { pollIntervalMs, message: `${tool} started.` }, async (task) => {
+    try {
+      return await reply(Promise.resolve(await run(task)));
+    } catch (err) {
+      // A cancellation must reach the task as one; everything else answers the way the tool always does.
+      if (err instanceof TaskCancelled) throw err;
+      return reply(Promise.reject(err));
+    }
+  });
+  return Promise.resolve(taskCreatedResult(record));
+}
+
+/** A queued Flow job as a task: queue it, then (as a task) follow it to its files. */
+const followJobs = (start: () => Promise<unknown>) => async (task?: TaskControl) => {
+  const result = await start();
+  return task ? settleJobs(result, task) : result;
+};
+
 // ---- Approvals inside MCP ------------------------------------------------------------------------------------------
 // Spending credits and deleting are the user's call, so where the app can show a prompt (elicitation) flow-mcp asks
 // the user itself instead of trusting the model to have asked. It is written once in the 2026-07-28 form (an
@@ -195,7 +260,8 @@ const INSTRUCTIONS =
   "the user must fix before generating and returns the prompt playbook. Anything that spends credits (videos, flow_edit, " +
   "flow_continue, retries of videos) or moves media to Flow's Trash needs the user's OK: apps with approval prompts get " +
   "asked by flow-mcp itself; elsewhere ask the user before calling. Images are free. Slow calls answer still_working " +
-  "with a task_id: collect it with flow_wait instead of calling the tool again. Workflow guides (short film, UGC ad, " +
+  "with a task_id: collect it with flow_wait instead of calling the tool again (apps with MCP Tasks get a real task " +
+  "instead and poll it). Workflow guides (short film, UGC ad, " +
   "captions, image batches, narration) are served as MCP skills; apps without skills support read them with flow_skills.";
 
 // One McpServer per connection, built by serveStdio: it serves 2026-07-28 clients (server/discover, per-request _meta)
@@ -213,6 +279,8 @@ function buildServer(): McpServer {
     { capabilities: { tools: { listChanged: false } }, instructions: INSTRUCTIONS },
   );
   skills?.attach(server);
+  const taskTools: { execution?: unknown }[] = [];
+  const track = <T extends { execution?: unknown }>(tool: T): T => (taskTools.push(tool), tool);
 
   server.registerTool(
     "flow_status",
@@ -223,7 +291,15 @@ function buildServer(): McpServer {
       inputSchema: z.object(shapes.status),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    (args) => reply(core.status(args), { studio, playbook: PLAYBOOK, ...(tasks.size ? { slow_calls: [...tasks.values()].map(({ result, ...t }) => t) } : {}) }),
+    (args) => {
+      const running = activeTasks();
+      return reply(core.status(args), {
+        studio,
+        playbook: PLAYBOOK,
+        ...(tasks.size ? { slow_calls: [...tasks.values()].map(({ result, ...t }) => t) } : {}),
+        ...(running.length ? { background_tasks: running } : {}),
+      });
+    },
   );
 
   server.registerTool(
@@ -241,29 +317,31 @@ function buildServer(): McpServer {
     (args) => reply(Promise.resolve().then(() => skillGuide(args))),
   );
 
-  server.registerTool(
-    "flow_generate",
-    {
-      title: "Queue Flow generations",
-      description:
-        "Queue one clip or image per scene in the open Flow project. Runs one at a time with human-like pauses and spends the user's Google AI credits (per video, at 720p: Omni 1.2 Flash 3 a second up to 10 s and 6 a second after, so 30 for 10 s and 60 for 15 s; at 360p a third of that; Veo 3.1 Lite 10; images 0). Each scene is checked against max_credits using Flow's own quote before anything is spent. Returns job ids immediately; use flow_wait for results.",
-      inputSchema: z.object(shapes.generate),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    (args, ctx) => {
-      const videos = args.scenes.filter((scene) => scene.type !== "image");
-      if (!videos.length) return reply(core.generate(args));
-      const ceiling = videos.reduce((sum, scene) => sum + scene.max_credits, 0);
-      return gated(
-        server,
-        ctx,
-        `Spend Google AI credits in Flow? ${videos.length} video clip(s) for "${args.project}", at most ${ceiling} credits in all. ` +
-          `Each clip is checked against Flow's own quote first and skipped if it costs more than its cap.` +
-          (videos.length < args.scenes.length ? ` The ${args.scenes.length - videos.length} image(s) are free.` : ""),
-        "No scenes were queued and nothing was spent.",
-        () => reply(core.generate(args)),
-      );
-    },
+  track(
+    server.registerTool(
+      "flow_generate",
+      {
+        title: "Queue Flow generations",
+        description:
+          "Queue one clip or image per scene in the open Flow project. Runs one at a time with human-like pauses and spends the user's Google AI credits (per video, at 720p: Omni 1.2 Flash 3 a second up to 10 s and 6 a second after, so 30 for 10 s and 60 for 15 s; at 360p a third of that; Veo 3.1 Lite 10; images 0). Each scene is checked against max_credits using Flow's own quote before anything is spent. Returns job ids immediately; use flow_wait for results.",
+        inputSchema: z.object(shapes.generate),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) => {
+        const videos = args.scenes.filter((scene) => scene.type !== "image");
+        if (!videos.length) return background(server, ctx, "flow_generate", 3000, followJobs(() => core.generate(args)));
+        const ceiling = videos.reduce((sum, scene) => sum + scene.max_credits, 0);
+        return gated(
+          server,
+          ctx,
+          `Spend Google AI credits in Flow? ${videos.length} video clip(s) for "${args.project}", at most ${ceiling} credits in all. ` +
+            `Each clip is checked against Flow's own quote first and skipped if it costs more than its cap.` +
+            (videos.length < args.scenes.length ? ` The ${args.scenes.length - videos.length} image(s) are free.` : ""),
+          "No scenes were queued and nothing was spent.",
+          () => background(server, ctx, "flow_generate", 5000, followJobs(() => core.generate(args))),
+        );
+      },
+    ),
   );
 
   server.registerTool(
@@ -289,27 +367,29 @@ function buildServer(): McpServer {
     (args) => reply(core.cancel(args)),
   );
 
-  server.registerTool(
-    "flow_retry",
-    {
-      title: "Retry failed Flow jobs",
-      description: "Put failed jobs back in the queue with the same settings and file names (default: all failed jobs). Scenes already retry once on their own when Flow reports a failure. An image batch that finished with some images still failed (its job lists failed_scenes) is not run again whole: only those images are made again, saved under their own scene numbers.",
-      inputSchema: z.object(shapes.retry),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    async (args, ctx) => {
-      // Only videos cost anything to redo; a batch of images (or no failed jobs at all) needs no approval.
-      const queued = (await core.wait({ job_ids: args.job_ids, timeout_seconds: 5 }).catch(() => ({ jobs: [] }))) as { jobs?: { status: string; type?: string }[] };
-      const videos = (queued.jobs ?? []).filter((job) => job.status === "failed" && job.type === "video").length;
-      if (!videos) return reply(core.retry(args));
-      return gated(
-        server,
-        ctx,
-        `Retry ${videos} failed video job(s) in Flow? Each may spend credits again, up to its own cap (max_credits).`,
-        "Nothing was re-queued.",
-        () => reply(core.retry(args)),
-      );
-    },
+  track(
+    server.registerTool(
+      "flow_retry",
+      {
+        title: "Retry failed Flow jobs",
+        description: "Put failed jobs back in the queue with the same settings and file names (default: all failed jobs). Scenes already retry once on their own when Flow reports a failure. An image batch that finished with some images still failed (its job lists failed_scenes) is not run again whole: only those images are made again, saved under their own scene numbers.",
+        inputSchema: z.object(shapes.retry),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      async (args, ctx) => {
+        // Only videos cost anything to redo; a batch of images (or no failed jobs at all) needs no approval.
+        const queued = (await core.wait({ job_ids: args.job_ids, timeout_seconds: 5 }).catch(() => ({ jobs: [] }))) as { jobs?: { status: string; type?: string }[] };
+        const videos = (queued.jobs ?? []).filter((job) => job.status === "failed" && job.type === "video").length;
+        if (!videos) return background(server, ctx, "flow_retry", 3000, followJobs(() => core.retry(args)));
+        return gated(
+          server,
+          ctx,
+          `Retry ${videos} failed video job(s) in Flow? Each may spend credits again, up to its own cap (max_credits).`,
+          "Nothing was re-queued.",
+          () => background(server, ctx, "flow_retry", 5000, followJobs(() => core.retry(args))),
+        );
+      },
+    ),
   );
 
   server.registerTool(
@@ -323,68 +403,76 @@ function buildServer(): McpServer {
     (args, ctx) => reply(patient("flow_assets", core.assets(args), ctx)),
   );
 
-  server.registerTool(
-    "flow_download",
-    {
-      title: "Download existing project media",
-      description:
-        "Download media that already exists in the Flow project, without regenerating it (no credits, including 1080p/2K upscales). Matches by the start of the title. `collection` fetches a whole Flow collection as ONE ZIP (originals, each under its own title): agent image batches put their images in a collection named <folder>-<job id> and download it that way.",
-      inputSchema: z.object(shapes.download),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    (args, ctx) => reply(patient("flow_download", core.download(args), ctx)),
+  track(
+    server.registerTool(
+      "flow_download",
+      {
+        title: "Download existing project media",
+        description:
+          "Download media that already exists in the Flow project, without regenerating it (no credits, including 1080p/2K upscales). Matches by the start of the title. `collection` fetches a whole Flow collection as ONE ZIP (originals, each under its own title): agent image batches put their images in a collection named <folder>-<job id> and download it that way.",
+        inputSchema: z.object(shapes.download),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      },
+      (args, ctx) => background(server, ctx, "flow_download", 2000, () => core.download(args)),
+    ),
   );
 
-  server.registerTool(
-    "flow_agent_images",
-    {
-      title: "Fast image batch via Flow's agent",
-      description:
-        "Hand up to 50 image scenes to Flow's own Agent mode, which renders them all in parallel (minutes for a whole batch instead of one paced job per scene) and enriches each prompt itself. Images only, 0 credits. Pass `references` (characters, places, objects, each with a short name) to attach them once in the agent's composer, the way its + button does, and `scene_references` to say which scenes use which, so a whole story stays on-model. Scenes the agent drops are asked for again, then made one by one with their references. The finished images are moved into one Flow collection (<folder>-<job id>) and downloaded as ONE ZIP of originals, not one by one; if that download stops, the job fails without making anything again and flow_download with `collection` fetches them. Less exact than flow_generate: the agent picks the wording, no techniques, and each image is matched back to its scene by its stored prompt. Returns a job id; use flow_wait.",
-      inputSchema: z.object(shapes.agent),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    (args) => reply(core.agent(args)),
+  track(
+    server.registerTool(
+      "flow_agent_images",
+      {
+        title: "Fast image batch via Flow's agent",
+        description:
+          "Hand up to 50 image scenes to Flow's own Agent mode, which renders them all in parallel (minutes for a whole batch instead of one paced job per scene) and enriches each prompt itself. Images only, 0 credits. Pass `references` (characters, places, objects, each with a short name) to attach them once in the agent's composer, the way its + button does, and `scene_references` to say which scenes use which, so a whole story stays on-model. Scenes the agent drops are asked for again, then made one by one with their references. The finished images are moved into one Flow collection (<folder>-<job id>) and downloaded as ONE ZIP of originals, not one by one; if that download stops, the job fails without making anything again and flow_download with `collection` fetches them. Less exact than flow_generate: the agent picks the wording, no techniques, and each image is matched back to its scene by its stored prompt. Returns a job id; use flow_wait.",
+        inputSchema: z.object(shapes.agent),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) => background(server, ctx, "flow_agent_images", 5000, followJobs(() => core.agent(args))),
+    ),
   );
 
-  server.registerTool(
-    "flow_edit",
-    {
-      title: "Edit an existing video",
-      description:
-        "Video-to-video edit of a clip already in the Flow project (relight, change weather/background, remove or restyle objects) using Flow's edit view. Queued like a generation; use flow_wait for the file. Spends credits without a prior quote (about 20 for a 4 s clip): flow-mcp asks the user in an approval prompt where the app supports one; otherwise ask the user and pass acknowledge_cost: true.",
-      inputSchema: z.object(shapes.edit),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    (args, ctx) =>
-      gated(
-        server,
-        ctx,
-        `Edit the video "${args.asset}" in Flow ("${args.prompt}")? Flow shows no price for edits beforehand; a 4 s clip cost about 20 credits when measured.`,
-        "Nothing was queued and nothing was spent.",
-        () => reply(core.edit(args)),
-        { acknowledged: args.acknowledge_cost, ask: "flow_edit spends credits without a quote." },
-      ),
+  track(
+    server.registerTool(
+      "flow_edit",
+      {
+        title: "Edit an existing video",
+        description:
+          "Video-to-video edit of a clip already in the Flow project (relight, change weather/background, remove or restyle objects) using Flow's edit view. Queued like a generation; use flow_wait for the file. Spends credits without a prior quote (about 20 for a 4 s clip): flow-mcp asks the user in an approval prompt where the app supports one; otherwise ask the user and pass acknowledge_cost: true.",
+        inputSchema: z.object(shapes.edit),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) =>
+        gated(
+          server,
+          ctx,
+          `Edit the video "${args.asset}" in Flow ("${args.prompt}")? Flow shows no price for edits beforehand; a 4 s clip cost about 20 credits when measured.`,
+          "Nothing was queued and nothing was spent.",
+          () => background(server, ctx, "flow_edit", 5000, followJobs(() => core.edit(args))),
+          { acknowledged: args.acknowledge_cost, ask: "flow_edit spends credits without a quote." },
+        ),
+    ),
   );
 
-  server.registerTool(
-    "flow_continue",
-    {
-      title: "Continue a clip, keeping a character attached",
-      description:
-        "Start a new clip from the last frame of one already in the project, for a continuous take across a cut. It saves the source clip's real final frame, animates it through Flow's agent mode, and downloads the result. mode 'exact' (default) gives an invisible join - the clip opens on the actual last frame - but attached characters are ignored, so the likeness must come from that frame; mode 'likeness' keeps a character or your avatar locked at the cost of an only-approximate opening frame. Flow cannot do both at once. Agent mode shows no credit quote beforehand: flow-mcp asks the user in an approval prompt where the app supports one; otherwise ask the user and pass acknowledge_cost: true. Queued like a generation; use flow_wait for the file.",
-      inputSchema: z.object(shapes.continue_shot),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    (args, ctx) =>
-      gated(
-        server,
-        ctx,
-        `Make a new clip continuing "${args.from_asset}" in Flow? Agent mode shows no price beforehand; expect roughly what a video of that length costs.`,
-        "Nothing was generated and nothing was spent.",
-        () => reply(patient("flow_continue", core.continue_shot(args), ctx)),
-        { acknowledged: args.acknowledge_cost, ask: "flow_continue spends credits without a quote." },
-      ),
+  track(
+    server.registerTool(
+      "flow_continue",
+      {
+        title: "Continue a clip, keeping a character attached",
+        description:
+          "Start a new clip from the last frame of one already in the project, for a continuous take across a cut. It saves the source clip's real final frame, animates it through Flow's agent mode, and downloads the result. mode 'exact' (default) gives an invisible join - the clip opens on the actual last frame - but attached characters are ignored, so the likeness must come from that frame; mode 'likeness' keeps a character or your avatar locked at the cost of an only-approximate opening frame. Flow cannot do both at once. Agent mode shows no credit quote beforehand: flow-mcp asks the user in an approval prompt where the app supports one; otherwise ask the user and pass acknowledge_cost: true. Queued like a generation; use flow_wait for the file.",
+        inputSchema: z.object(shapes.continue_shot),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) =>
+        gated(
+          server,
+          ctx,
+          `Make a new clip continuing "${args.from_asset}" in Flow? Agent mode shows no price beforehand; expect roughly what a video of that length costs.`,
+          "Nothing was generated and nothing was spent.",
+          () => background(server, ctx, "flow_continue", 5000, followJobs(() => core.continue_shot(args))),
+          { acknowledged: args.acknowledge_cost, ask: "flow_continue spends credits without a quote." },
+        ),
+    ),
   );
 
   server.registerTool(
@@ -406,28 +494,32 @@ function buildServer(): McpServer {
       ),
   );
 
-  server.registerTool(
-    "flow_character",
-    {
-      title: "Create a reusable character",
-      description:
-        "Create a reusable Flow character (person, mascot, product) so it looks the same in every scene. Free. Give `describe` and Flow draws the portrait first, or `image` to use a picture you already have; optionally a personality and a stock voice. Afterwards pass 'asset:<name>' in a scene's reference_images.",
-      inputSchema: z.object(shapes.character),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    (args, ctx) => reply(patient("flow_character", core.character(args), ctx)),
+  track(
+    server.registerTool(
+      "flow_character",
+      {
+        title: "Create a reusable character",
+        description:
+          "Create a reusable Flow character (person, mascot, product) so it looks the same in every scene. Free. Give `describe` and Flow draws the portrait first, or `image` to use a picture you already have; optionally a personality and a stock voice. Afterwards pass 'asset:<name>' in a scene's reference_images.",
+        inputSchema: z.object(shapes.character),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) => background(server, ctx, "flow_character", 3000, () => core.character(args)),
+    ),
   );
 
-  server.registerTool(
-    "flow_character_edit",
-    {
-      title: "Restyle an existing character",
-      description:
-        "Change how an existing character looks without creating a new one (Flow redraws the portrait in place, free), and save the new portrait to <films>/_cast. The character keeps its name, personality and voice, so every scene that references it picks up the new look. Pass `look` with the full updated description so scene prompts stop quoting the old one. With no `change` it only saves the current portrait.",
-      inputSchema: z.object(shapes.character_edit),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    (args, ctx) => reply(patient("flow_character_edit", core.character_edit(args), ctx)),
+  track(
+    server.registerTool(
+      "flow_character_edit",
+      {
+        title: "Restyle an existing character",
+        description:
+          "Change how an existing character looks without creating a new one (Flow redraws the portrait in place, free), and save the new portrait to <films>/_cast. The character keeps its name, personality and voice, so every scene that references it picks up the new look. Pass `look` with the full updated description so scene prompts stop quoting the old one. With no `change` it only saves the current portrait.",
+        inputSchema: z.object(shapes.character_edit),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) => background(server, ctx, "flow_character_edit", 3000, () => core.character_edit(args)),
+    ),
   );
 
   server.registerTool(
@@ -464,16 +556,18 @@ function buildServer(): McpServer {
     (args) => reply(core.techniques(args)),
   );
 
-  server.registerTool(
-    "flow_narrate",
-    {
-      title: "Record narration",
-      description:
-        "Record narration as an .m4a, free. The default `engine: \"kokoro\"` is Kokoro, a voice that runs on this computer: no key, no daily limit, any length, 28 English voices (flow_voices lists them; default am_michael) and a `speed`. The first Kokoro take downloads its model once (326 MB, about a minute). `engine: \"gemini\"` uses Google AI Studio's text-to-speech (the same voices Flow has, a free key in ~/.flow-mcp/gemini-key, a daily limit, takes a short `style` note); if that limit is used up the line is recorded with Kokoro and the result says so. Neither costs credits. Record a whole narration in one take; flow_assemble can lay it over a film.",
-      inputSchema: z.object(shapes.narrate),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    (args, ctx) => reply(patient("flow_narrate", core.narrate(args), ctx)),
+  track(
+    server.registerTool(
+      "flow_narrate",
+      {
+        title: "Record narration",
+        description:
+          "Record narration as an .m4a, free. The default `engine: \"kokoro\"` is Kokoro, a voice that runs on this computer: no key, no daily limit, any length, 28 English voices (flow_voices lists them; default am_michael) and a `speed`. The first Kokoro take downloads its model once (326 MB, about a minute). `engine: \"gemini\"` uses Google AI Studio's text-to-speech (the same voices Flow has, a free key in ~/.flow-mcp/gemini-key, a daily limit, takes a short `style` note); if that limit is used up the line is recorded with Kokoro and the result says so. Neither costs credits. Record a whole narration in one take; flow_assemble can lay it over a film.",
+        inputSchema: z.object(shapes.narrate),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) => background(server, ctx, "flow_narrate", 1500, () => core.narrate(args)),
+    ),
   );
 
   server.registerTool(
@@ -487,54 +581,63 @@ function buildServer(): McpServer {
     () => reply(core.voices()),
   );
 
-  server.registerTool(
-    "flow_assemble",
-    {
-      title: "Assemble clips into one video",
-      description:
-        "Join a project's downloaded scene clips in order into one MP4 (local ffmpeg, no credits). Keeps each clip's own sound and can lay a music track and a voiceover on top.",
-      inputSchema: z.object(shapes.assemble),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    },
-    (args, ctx) => reply(patient("flow_assemble", core.assemble(args), ctx)),
+  track(
+    server.registerTool(
+      "flow_assemble",
+      {
+        title: "Assemble clips into one video",
+        description:
+          "Join a project's downloaded scene clips in order into one MP4 (local ffmpeg, no credits). Keeps each clip's own sound and can lay a music track and a voiceover on top.",
+        inputSchema: z.object(shapes.assemble),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      (args, ctx) => background(server, ctx, "flow_assemble", 1500, () => core.assemble(args)),
+    ),
   );
 
-  server.registerTool(
-    "flow_transcribe",
-    {
-      title: "Hear the words in a video or audio file",
-      description:
-        "Transcribe a video or audio file on this computer with every word's start and end time (whisper.cpp, local and free, about 100 languages; pass `language` when you know it. The first call in English downloads a 148 MB speech model once, in any other language a 574 MB one). Use the times to check a take said the right words and to cut lines out of it for flow_assemble's voice_lines.",
-      inputSchema: z.object(shapes.transcribe),
-      annotations: { readOnlyHint: true, openWorldHint: false },
-    },
-    (args, ctx) => reply(patient("flow_transcribe", core.transcribe(args), ctx)),
+  track(
+    server.registerTool(
+      "flow_transcribe",
+      {
+        title: "Hear the words in a video or audio file",
+        description:
+          "Transcribe a video or audio file on this computer with every word's start and end time (whisper.cpp, local and free, about 100 languages; pass `language` when you know it. The first call in English downloads a 148 MB speech model once, in any other language a 574 MB one). Use the times to check a take said the right words and to cut lines out of it for flow_assemble's voice_lines.",
+        inputSchema: z.object(shapes.transcribe),
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (args, ctx) => background(server, ctx, "flow_transcribe", 1500, () => core.transcribe(args)),
+    ),
   );
 
-  server.registerTool(
-    "flow_captions",
-    {
-      title: "Add captions to a video",
-      description:
-        "Burn spoken-word captions into a video, in the style short-form apps use, for landscape or vertical footage (local and free: whisper.cpp hears the words on this computer, nothing is uploaded). Styles: bold (big capitals, the spoken word lights up), highlight, reveal, clean, boxed. Works in about 100 languages, including ones written without spaces (Japanese, Chinese, Thai) and right to left (Arabic, Hebrew); pass `language` (en, es, tr, ja...) whenever you know it. The first call downloads a speech model once: 148 MB for English, 574 MB for other languages. Saves <name>-captions.mp4 plus an .srt. Before calling this, call flow_transcribe, show the user the words with any likely mishearings fixed, and get their OK: then pass the agreed words as `text` (matching words keep their timing), so the video is made once, right.",
-      inputSchema: z.object(shapes.captions),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    },
-    (args, ctx) => reply(patient("flow_captions", core.captions(args), ctx)),
+  track(
+    server.registerTool(
+      "flow_captions",
+      {
+        title: "Add captions to a video",
+        description:
+          "Burn spoken-word captions into a video, in the style short-form apps use, for landscape or vertical footage (local and free: whisper.cpp hears the words on this computer, nothing is uploaded). Styles: bold (big capitals, the spoken word lights up), highlight, reveal, clean, boxed. Works in about 100 languages, including ones written without spaces (Japanese, Chinese, Thai) and right to left (Arabic, Hebrew); pass `language` (en, es, tr, ja...) whenever you know it. The first call downloads a speech model once: 148 MB for English, 574 MB for other languages. Saves <name>-captions.mp4 plus an .srt. Before calling this, call flow_transcribe, show the user the words with any likely mishearings fixed, and get their OK: then pass the agreed words as `text` (matching words keep their timing), so the video is made once, right.",
+        inputSchema: z.object(shapes.captions),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      },
+      (args, ctx) => background(server, ctx, "flow_captions", 1500, () => core.captions(args)),
+    ),
   );
 
-  server.registerTool(
-    "flow_presenter",
-    {
-      title: "Talking presenter over footage",
-      description:
-        "Build an explainer from one recording of a talking presenter (an avatar video, say): each stretch shows them full frame, with an optional slow zoom, or in a circle in a corner over another clip. Their sound plays throughout. Local and free. Add music, loudness and watermark removal afterwards with flow_assemble.",
-      inputSchema: z.object(shapes.presenter),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    },
-    (args, ctx) => reply(patient("flow_presenter", core.presenter(args), ctx)),
+  track(
+    server.registerTool(
+      "flow_presenter",
+      {
+        title: "Talking presenter over footage",
+        description:
+          "Build an explainer from one recording of a talking presenter (an avatar video, say): each stretch shows them full frame, with an optional slow zoom, or in a circle in a corner over another clip. Their sound plays throughout. Local and free. Add music, loudness and watermark removal afterwards with flow_assemble.",
+        inputSchema: z.object(shapes.presenter),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      },
+      (args, ctx) => background(server, ctx, "flow_presenter", 1500, () => core.presenter(args)),
+    ),
   );
 
+  installTasks(server, taskTools);
   return server;
 }
 

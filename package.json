@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/ext-tasks": "^0.2.3",
     "@types/node": "^26.6.2",
     "typescript": "^7.0.2"
   },

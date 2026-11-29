@@ -59,10 +59,34 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   refuse unless acknowledge_cost: true (now optional in the shape; the Studio panel sends it and confirms itself).
 - Verified with the v2 client, both eras: decline queues nothing; accept on a video capped at max_credits 0 queued it
   and Flow's quote (4) stopped it; no-prompt client + edit without the flag refused; trash decline/accept.
-- BACKGROUND: the 2026-07-28 Tasks extension (io.modelcontextprotocol/tasks, tasks/get + tasks/cancel) is NOT in SDK
-  2.4 (roadmap typescript-sdk#2189; tasks/* are refused by default). Claude Code and Claude web DO support it. Background work stays
-  in-band: generations queue and return job ids, every other slow tool answers still_working + task_id after 45 s and
-  sends progress every 10 s; flow_wait collects both. Revisit when the SDK ships the extension.
+- BACKGROUND = MCP TASKS (built 2026-11-29, src/tasks.ts): both protocols from one store. 2026-07-28 Tasks extension
+  (io.modelcontextprotocol/tasks, SEP-2663; spec in modelcontextprotocol/ext-tasks specification/2026-07-28/tasks.md):
+  the client puts the extension in each request's _meta clientCapabilities; tools/call answers a CreateTaskResult
+  (resultType "task"); tasks/get (resultType complete + DetailedTask, completed `result` gets resultType "complete"),
+  tasks/update (empty ack: no flow-mcp task asks for input mid-run, approvals happen BEFORE the task via MRTR),
+  tasks/cancel (empty ack, cooperative). 2025-11-25: capabilities.tasks + tools marked execution.taskSupport
+  "optional"; a tools/call carrying `task` gets `{ task }`; tasks/get, tasks/result (waits), tasks/list, tasks/cancel.
+  SDK 2.4 implements neither, but passes a task body through tools/call and lets the methods be registered (checked on
+  the wire: the 2026 encoder drops `capabilities.tasks` and `execution`, the 2025 one keeps them). The 2025 `task`
+  param is not given to tool callbacks: installTasks wraps server.server._requestHandlers' tools/call and carries it
+  in AsyncLocalStorage (ext-tasks does the same on the client); without that map, 2025 tasks switch off with a
+  warning. The SDK's 2025 encoder refuses a task body without explicit `content`, so taskCreatedResult adds a text.
+- Never a task for a client that did not ask: no extension in the request's caps / no `task` param -> the old path
+  (patient: answer within 45 s or still_working + flow_wait). Tasks/* from a non-declaring client -> -32021; unknown
+  id -> -32602. Task tools (13): generate, retry, agent_images, edit, continue (these follow their queue jobs to the end
+  via settleJobs: progress = "1 of 2 done; scene-02: 45%", cancel = core.cancel on jobs Flow has not started), download,
+  character, character_edit, narrate, assemble, transcribe, captions, presenter (+ the studio tools).
+- Records persist in <HOME>/tasks/<uuid>.json (atomic tmp+rename, pruned to 300, 24 h TTL), owner pid inside: a
+  restarted process still answers a finished task, and a task whose process died reads `failed` with "flow-mcp stopped
+  while ... check Flow before running it again" (never "working" for ever - the double-spend lesson).
+- background() must let TaskCancelled through: reply() turns every throw into an isError result, which recorded a
+  cancelled task as "completed" (caught by the test).
+- Verified (scratchpad tasktest.mjs): 2026 flavour over raw JSON-RPC with every response checked against
+  @modelcontextprotocol/ext-tasks V2 schemas (devDependency): discover/tools/list, assemble task, plain call without
+  the extension, -32021/-32602, update/cancel acks, tool error -> completed+isError, a real free image generation as a
+  task (40 s, file downloaded), cancel of two queued images -> cancelled, restart -> still answered, orphan -> failed.
+  2025 flavour through ext-tasks' own createTaskSessionFromClient: kind "task", settles with the tool result,
+  tasks/list. Not done: push notifications (notifications/tasks via subscriptions/listen, optional in the spec).
 
 ## Security fixes (2026-11-29, upstream issues #48 and #28)
 

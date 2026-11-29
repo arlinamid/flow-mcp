@@ -5,7 +5,7 @@ description: Make a vertical UGC-style product ad (a person talking to camera ab
 
 # UGC product ad with flow-mcp
 
-Structure that works: **talk -> product shot -> talk**, 9:16, 12-20 s.
+Structure that works: **talk -> product shot -> talk**, 9:16, 12-20 s. The hook (the most striking line or picture) lands in the first 1-3 s, something changes every 1.5-3 s, and the call to action takes the last 2-2.5 s. Keep words, faces and the product out of the app's covered strips (TikTok: bottom 25%, right 14%; Reels: bottom 18%; Shorts: bottom 22%).
 
 ## Prepare (free)
 1. `flow_status`. Then `flow_character` with `describe` for the presenter (drawn, not from a real photo: Flow may refuse video of a photo-based face as a "prominent person"). Give them a stock voice for consistent speech.
@@ -29,4 +29,4 @@ Structure that works: **talk -> product shot -> talk**, 9:16, 12-20 s.
 - `crop` on a trim to punch in or lose an unwanted corner; `size: "1080x1920"` for the master.
 - `loudness: -14` (Flow takes sit near -24 LUFS, quiet on a phone), `remove_watermark: true` (look at the corner afterwards), `end_card` for "Link in bio".
 
-Then captions with the **flow-captions** skill (style `bold`).
+Then captions with the **flow-captions** skill (style `bold`, `position: 65` for TikTok or Shorts), and the **flow-delivery** checks before handing it over.

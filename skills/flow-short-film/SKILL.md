@@ -37,4 +37,4 @@ Look at 8 frames a second through every move, not only the first and last frame:
 - `music` + `music_volume`, `duck_music` under a voice, `music_curve` to shape it, `voiceover` from `flow_narrate`.
 - `end_hold` to fade out, `end_card` for a closing line, `loudness: -14` for phones, `remove_watermark: true` (always look at the corner afterwards).
 
-Captions: use the **flow-captions** skill. Narration: **flow-narration**.
+Captions: use the **flow-captions** skill. Narration: **flow-narration**. Before handing it over: **flow-delivery** (platform sizes, safe zones, loudness, black and frozen frames).

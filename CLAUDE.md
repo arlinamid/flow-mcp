@@ -37,6 +37,13 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   server restart (or catalog.reload()). A broken skill is skipped with a stderr warning, never fatal.
 - Client support (modelcontextprotocol docs/extensions/client-matrix.mdx, 2026-11-29): Skills - Claude Code, Claude
   web, VS Code Copilot, MCPJam, Glean, OpenCode...; NOT Claude Desktop. Tasks - Claude Code, Claude web, MCPJam, Glean.
+- flow-delivery (2026-11-29): platform specs, safe zones and a QC list adapted from Viprasol-Tech/claude-video-editing-skills
+  (MIT, credited in the skill). Every QC.md command was run on a flow_assemble film, with positive controls (a 0.29 s
+  freeze at a join, a 1.2 s black tail, a 2.5 s silence: all caught). ffmpeg 4.2's cropdetect skips the first frames,
+  so a single-image diff must be measured from raw pixels. CAPTION PLACEMENT, measured on 1080x1920 with
+  previewCaptions + a pixel diff: `bottom` = lower edge 21% above the bottom (clears Reels only), 65 = 33%, 62 = 36%;
+  at medium, lines reach bold 80% / highlight 82% / reveal 60% / clean 90% / boxed 91% of the width; size 80 brings
+  clean and boxed to 82/81%. TikTok and Shorts cover the right 14%.
 - Keep the skills in step with the tools: when a tool's arguments or a hard-won lesson change, update the skill too.
 - Verified with the SDK's SkillsClient on both eras: 5 skills listed, get by uri, SKILL.md + reference read with digest
   check, flow_skills list/read and its ../ refusal.

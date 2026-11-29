@@ -179,6 +179,12 @@ export function adviseScene(scene: SceneText): string[] {
   if (vids.some((v) => v.use === "blocking") && p.split(/\s+/).length < 25) {
     out.push("A blocking rehearsal pins where things move, not what they look like. Say what each stand-in really is and describe the setting, characters, light and materials in full.");
   }
+  if (vids.some((v) => v.use === "blocking") && !/\b(crane|cranes|track|tracks|tracking|arc|arcs|orbit|push|pushes|pull|pulls|dolly|pan|pans|tilt|tilts|overhead|lens)\b/i.test(p)) {
+    out.push("The prompt never describes the camera move. Paste flow_blocking's camera_text into it: the rehearsal video alone leaves the move to the model's reading.");
+  }
+  if (vids.some((v) => v.use === "blocking") && !/\b(toward|towards|away from|facing|faces|her back|his back|their back|from behind|ahead of)\b/i.test(p)) {
+    out.push("Say which way each person faces the camera at the start and at the end (e.g. 'she runs away from the camera at first; at the end the camera is ahead of her'). Without it, a measured run came back mirrored front to back.");
+  }
   const BOARD = /(?:storyboard|direction)[-\w]*\.png$/i;
   const boards = (scene.reference_images ?? []).filter((r) => BOARD.test(r));
   if (boards.length) {

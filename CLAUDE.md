@@ -978,3 +978,21 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
   extreme wide over the city); no arrows, labels or frames in the picture; release clean at 8 fps. Flaw: the lantern
   already glowed in shot 1 - state between panels has to be written in the prompt. Image references (the PNG) upload
   without the video rights dialog. Clip: scratchpad nb/out/LanternBoard/scene-05.mp4; Flow tile LanternBoard-scene-05.
+- PAID BLOCKING TEST (the user's OK, 8 credits): drawn character Mara (flow_character, free) + the 8 s runner rehearsal as
+  reference_videos use "blocking", Omni 1.2 Flash 360p. The character and the video were attached TOGETHER (Flow allows
+  image + video ingredients) and the quote followed the video's length (8 s = 8 credits). Result: one continuous shot,
+  the setting right (promenade, benches, iron lamps, railing, misty river), Mara on-model, the camera path's SHAPE kept
+  (high start, descent, low track beside her) - but front and back MIRRORED: she ran toward the camera where the
+  mannequin ran away, and away where it ended facing the camera. Fixes: mannequins have an orange face plate + chest
+  band; flow_blocking returns camera_text (describeCamera: each key's shot size from distance x lens, angle, height,
+  side relative to the subject's heading, cranes/arcs/push/pull/track between keys, which way the subject faces the
+  camera) to paste into the prompt (the user's point: the prompt did not say how the camera moves); advice flags a
+  blocking prompt with no camera words or no facing words.
+- VIDEO UPLOADS, mapped live: Flow titles an uploaded video WITHOUT its extension ("fm-7e2affff-vref1") and a finished
+  uploaded video tile holds a <video> (no img, no media id). waitForUpload and uploadAsset now use that; the old
+  selectors never matched. The rights dialog: flow-mcp still never presses I agree; with the window visible it waits
+  up to 2 min (FLOW_MCP_RIGHTS_WAIT_MS) for the user to answer it there, headless it cancels. "Create character" moved
+  to the top bar's + menu (the Characters view lost its New character tile); createCharacter goes that way first.
+- A failed video job no longer reports the pre-attach quote as its credits ("12 credits" with nothing spent).
+- Python-written TS regexes twice ended up with a literal backspace (chr 8) instead of \b; grep src for chr(8) after
+  scripted edits.

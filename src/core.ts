@@ -993,7 +993,7 @@ export async function blockingHere(a: Args<"blocking">) {
   const r = await renderBlocking({ ...a, output: fileIn(a.project, a.output_name, "blocking", "mp4") });
   return {
     ...r,
-    next: `Look at contact_sheet (8 frames across the shot) before using it. Then generate with reference_videos: [{ video: "${r.output.replace(/\\/g, "/")}", use: "blocking" }] and a prompt that says what each stand-in really is and the full look (setting, characters, light, weather, materials), with images of the subject, place or style as reference_images if you have them. Uploading it needs the user to have answered Flow's 'Rights to use this video' prompt once. The clip runs as long as the rehearsal.`,
+    next: `Look at contact_sheet (8 frames across the shot) before using it. Put camera_text (the camera move in cinematographer's words, computed from the keyframes) into the prompt: the video alone is not enough. Then generate with reference_videos: [{ video: "${r.output.replace(/\\/g, "/")}", use: "blocking" }] and a prompt that says what each stand-in really is, which way each person faces relative to the camera at the start and at the end ("she runs away from the camera at first; at the end the camera is ahead of her and sees her face" - the orange plate marks a mannequin's front), and the full look (setting, characters, light, weather, materials), with images of the subject, place or style as reference_images if you have them. Uploading it needs the user to have answered Flow's 'Rights to use this video' prompt once. The clip runs as long as the rehearsal.`,
   };
 }
 

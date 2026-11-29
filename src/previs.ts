@@ -140,13 +140,27 @@ function build(a) {
   switch (a.shape) {
     case "person": {
       const h = sy || 1.75, k = h / 1.75;
-      add(new THREE.CapsuleGeometry(0.09 * k, 0.72 * k, 4, 10), c, -0.13 * k, 0.45 * k, 0);
-      add(new THREE.CapsuleGeometry(0.09 * k, 0.72 * k, 4, 10), c, 0.13 * k, 0.45 * k, 0);
-      add(new THREE.CapsuleGeometry(0.06 * k, 0.6 * k, 4, 8), c, -0.32 * k, 1.12 * k, 0);
-      add(new THREE.CapsuleGeometry(0.06 * k, 0.6 * k, 4, 8), c, 0.32 * k, 1.12 * k, 0);
+      // Limbs hang from pivots at the hips and shoulders, so they can swing as the figure walks or runs.
+      const limb = (r, len, x, y) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(x, y, 0);
+        const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), mat(c));
+        m.position.y = -(len / 2 + r); m.castShadow = true;
+        pivot.add(m); g.add(pivot);
+        return pivot;
+      };
+      g.userData.limbs = {
+        legL: limb(0.09 * k, 0.72 * k, -0.13 * k, 0.9 * k), legR: limb(0.09 * k, 0.72 * k, 0.13 * k, 0.9 * k),
+        armL: limb(0.06 * k, 0.6 * k, -0.32 * k, 1.42 * k), armR: limb(0.06 * k, 0.6 * k, 0.32 * k, 1.42 * k),
+        stride: 1.3 * k,
+      };
       add(new THREE.CapsuleGeometry(0.22 * k, 0.45 * k, 4, 12), c, 0, 1.18 * k, 0);
       add(new THREE.SphereGeometry(0.13 * k, 16, 12), c, 0, 1.62 * k, 0);
-      add(new THREE.BoxGeometry(0.06 * k, 0.05 * k, 0.08 * k), "#444444", 0, 1.62 * k, 0.14 * k); // nose: which way it faces
+      // The FRONT must be unmistakable: with only a small dark nose the model read a runner moving away as one running
+      // toward the camera, and mirrored a whole orbit (2026-11-29). A bright face plate and chest band mark the front.
+      const face = add(new THREE.CircleGeometry(0.1 * k, 20), "#ff7a00", 0, 1.63 * k, 0.131 * k);
+      face.castShadow = false;
+      add(new THREE.BoxGeometry(0.3 * k, 0.12 * k, 0.04 * k), "#ff7a00", 0, 1.28 * k, 0.21 * k);
       break;
     }
     case "car": {
@@ -172,15 +186,22 @@ const actors = S.actors.map((a) => ({ a, g: build(a), keys: [...a.keys].sort((p,
 const camKeys = [...S.camera.keys].sort((p, q) => p.t - q.t);
 const camera = new THREE.PerspectiveCamera(40, W / H, 0.05, 1000);
 const smooth = (u) => u * u * (3 - 2 * u);
-// Catmull-Rom through the keys, timed linearly between them; "smooth" eases only into the first and out of the last key.
+// Catmull-Rom through the keys, timed linearly between them. "smooth" eases out of the first key and into the last one
+// WITHOUT moving any key in time: remapping the whole timeline (the first version) put the camera out of step with the
+// actors, so a tracking shot ran into the runner and ended behind him instead of in front.
 function sample(keys, t, pick, ease) {
   if (keys.length === 1) return pick(keys[0]).slice();
   const T0 = keys[0].t, T1 = keys[keys.length - 1].t;
-  let tt = Math.min(T1, Math.max(T0, t));
-  if (ease && T1 > T0) { const u = (tt - T0) / (T1 - T0); const e = u < 0.5 ? smooth(Math.min(1, u * 2 * 1.0)) * 0.5 : 0.5 + smooth((u - 0.5) * 2) * 0.5; tt = T0 + e * (T1 - T0); }
+  const tt = Math.min(T1, Math.max(T0, t));
   let i = 0; while (i < keys.length - 2 && tt > keys[i + 1].t) i++;
   const k1 = keys[i], k2 = keys[i + 1];
-  const u = k2.t > k1.t ? (tt - k1.t) / (k2.t - k1.t) : 0;
+  let u = k2.t > k1.t ? (tt - k1.t) / (k2.t - k1.t) : 0;
+  if (ease) {
+    const first = i === 0, last = i === keys.length - 2;
+    if (first && last) u = smooth(u);
+    else if (first) u = 1 - Math.cos((u * Math.PI) / 2);
+    else if (last) u = Math.sin((u * Math.PI) / 2);
+  }
   const P0 = pick(keys[Math.max(0, i - 1)]), P1 = pick(k1), P2 = pick(k2), P3 = pick(keys[Math.min(keys.length - 1, i + 2)]);
   return P1.map((_, d) => 0.5 * (2 * P1[d] + (-P0[d] + P2[d]) * u + (2 * P0[d] - 5 * P1[d] + 4 * P2[d] - P3[d]) * u * u + (-P0[d] + 3 * P1[d] - 3 * P2[d] + P3[d]) * u * u * u));
 }
@@ -196,6 +217,19 @@ window.renderAt = (t) => {
       const q = sample(keys, t + 0.05, (k) => k.at, false);
       const dx = q[0] - p[0], dz = q[2] - p[2];
       if (Math.hypot(dx, dz) > 1e-4) g.rotation.y = Math.atan2(dx, dz);
+    }
+    const L = g.userData.limbs;
+    if (L && keys.length > 1) {
+      // Gait from the distance covered so far (integrated, so it is the same whatever order frames are drawn in).
+      let dist = 0, prev = sample(keys, 0, (k) => k.at, false);
+      const steps = Math.max(1, Math.ceil(t * 12));
+      for (let s = 1; s <= steps; s++) { const c = sample(keys, (t * s) / steps, (k) => k.at, false); dist += Math.hypot(c[0] - prev[0], c[2] - prev[2]); prev = c; }
+      const ahead = sample(keys, t + 0.1, (k) => k.at, false);
+      const speed = Math.hypot(ahead[0] - p[0], ahead[2] - p[2]) / 0.1;
+      const amp = Math.min(0.75, speed * 0.22);
+      const ph = (dist / L.stride) * Math.PI;
+      L.legL.rotation.x = Math.sin(ph) * amp; L.legR.rotation.x = -Math.sin(ph) * amp;
+      L.armL.rotation.x = -Math.sin(ph) * amp * 0.9; L.armR.rotation.x = Math.sin(ph) * amp * 0.9;
     }
   }
   const ease = S.camera.ease !== "linear";
@@ -213,7 +247,91 @@ window.ready = true;
 </script></body></html>`;
 }
 
-export async function renderBlocking(spec: BlockingSpec): Promise<{ output: string; contact_sheet: string; duration: number; frames: number; size: string }> {
+/* ---------- the camera move in words ---------- */
+
+type P3 = [number, number, number];
+// The same Catmull-Rom the page uses (linear timing, so it matches the render closely enough for words).
+function pathAt<K extends { t: number }>(keys: K[], t: number, pick: (k: K) => number[]): number[] {
+  const ks = [...keys].sort((a, b) => a.t - b.t);
+  if (ks.length === 1) return pick(ks[0]).slice();
+  const tt = Math.min(ks[ks.length - 1].t, Math.max(ks[0].t, t));
+  let i = 0;
+  while (i < ks.length - 2 && tt > ks[i + 1].t) i++;
+  const k1 = ks[i], k2 = ks[i + 1];
+  const u = k2.t > k1.t ? (tt - k1.t) / (k2.t - k1.t) : 0;
+  const P0 = pick(ks[Math.max(0, i - 1)]), P1 = pick(k1), P2 = pick(k2), P3 = pick(ks[Math.min(ks.length - 1, i + 2)]);
+  return P1.map((_, d) => 0.5 * (2 * P1[d] + (-P0[d] + P2[d]) * u + (2 * P0[d] - 5 * P1[d] + 4 * P2[d] - P3[d]) * u * u + (-P0[d] + 3 * P1[d] - 3 * P2[d] + P3[d]) * u * u * u));
+}
+
+const SHOT = (field: number) =>
+  field < 0.5 ? "close-up" : field < 1.0 ? "medium close-up" : field < 1.6 ? "medium shot" : field < 2.8 ? "full shot" : field < 7 ? "wide shot" : "extreme wide shot";
+
+interface CamView { t: number; height: number; dist: number; bearing: number; elevation: number; lens: number; shot: string; side: string; angle: string; facing: string }
+
+// Where the camera is relative to the subject, in the words a camera operator would use. Bearing 0 = straight ahead of
+// the subject (the camera sees the face), 180 = behind it, positive = on its right.
+function viewAt(spec: BlockingSpec, subject: Actor | undefined, k: CameraKey): CamView {
+  const cam = k.at;
+  const lens = k.lens ?? 35;
+  const subj = subject ? (pathAt(subject.keys, k.t, (x) => x.at) as P3) : (k.look as P3);
+  // Direction of travel from a short span around t, kept inside the keys (past the last key the path stops, which made
+  // the final position read as "not moving" and its side came out wrong).
+  const last = subject ? Math.max(...subject.keys.map((x) => x.t)) : 0;
+  const t0 = Math.max(0, Math.min(k.t, last) - 0.15), t1 = Math.min(last, Math.max(k.t, 0) + 0.15);
+  const pA = subject ? pathAt(subject.keys, t0, (x) => x.at) : subj, pB = subject ? pathAt(subject.keys, t1, (x) => x.at) : subj;
+  let hx = pB[0] - pA[0], hz = pB[2] - pA[2];
+  const moving = Math.hypot(hx, hz) > 1e-3;
+  if (!moving && subject?.keys.some((x) => x.face !== undefined)) {
+    const f = (pathAt(subject.keys.map((x) => ({ ...x, f: x.face ?? 0 })), k.t, (x) => [x.f])[0] * Math.PI) / 180;
+    hx = Math.sin(f); hz = Math.cos(f);
+  } else if (!moving) { hx = 0; hz = 1; }
+  const hl = Math.hypot(hx, hz) || 1; hx /= hl; hz /= hl;
+  const vx = cam[0] - subj[0], vz = cam[2] - subj[2];
+  const ground = Math.hypot(vx, vz);
+  const fwd = vx * hx + vz * hz, right = vx * -hz + vz * hx;
+  const bearing = (Math.atan2(right, fwd) * 180) / Math.PI;
+  const eyeH = subject?.shape === "person" ? 1.5 * ((subject.size?.[1] ?? 1.75) / 1.75) : 1;
+  const elevation = (Math.atan2(cam[1] - eyeH, ground) * 180) / Math.PI;
+  const dist = Math.hypot(ground, cam[1] - eyeH);
+  const field = (dist * 24) / lens;
+  const a = Math.abs(bearing), lr = bearing >= 0 ? "right" : "left";
+  const side = a < 25 ? "directly in front of the subject, facing it" : a < 65 ? `front three-quarter on its ${lr}` : a < 115 ? `on its ${lr} side, in profile` : a < 155 ? `rear three-quarter on its ${lr}` : "directly behind the subject";
+  const angle = elevation > 60 ? "overhead, looking almost straight down" : elevation > 25 ? "high angle" : elevation < -12 ? "low angle looking up" : cam[1] < 0.8 ? "low, near the ground" : "around eye level";
+  const facing = !moving ? "" : a < 70 ? "coming toward the camera" : a > 110 ? "moving away from the camera" : "crossing the frame";
+  return { t: k.t, height: cam[1], dist, bearing, elevation, lens, shot: SHOT(field), side, angle, facing };
+}
+
+/** The camera move of a blocking spec in cinematographer's terms, to go into the prompt next to the rehearsal video. */
+export function describeCamera(spec: BlockingSpec): string {
+  const movers = spec.actors.filter((a) => a.keys.length > 1);
+  const subject = movers.find((a) => a.shape === "person") ?? movers[0] ?? spec.actors.find((a) => a.shape === "person");
+  const who = subject ? `the ${subject.name}` : "the scene";
+  const keys = [...spec.camera.keys].sort((a, b) => a.t - b.t);
+  const views = keys.map((k) => viewAt(spec, subject, k));
+  const where = (v: CamView) => `${v.shot}, ${v.angle}, ${v.height.toFixed(1)} m up, ${v.side.replace(/the subject|its/g, (m) => (m === "its" ? `${who}'s` : who))}, on a ${Math.round(v.lens)} mm lens`;
+  const parts: string[] = [`CAMERA, one continuous move over ${spec.duration} s. At 0 s: ${where(views[0])}${views[0].facing ? `; ${who} is ${views[0].facing}` : ""}.`];
+  for (let i = 1; i < views.length; i++) {
+    const a = views[i - 1], b = views[i];
+    const moves: string[] = [];
+    const dh = b.height - a.height;
+    if (Math.abs(dh) > 1.5) moves.push(dh < 0 ? `cranes down ${Math.abs(dh).toFixed(0)} m` : `cranes up ${dh.toFixed(0)} m`);
+    let db = b.bearing - a.bearing;
+    if (db > 180) db -= 360;
+    if (db < -180) db += 360;
+    if (Math.abs(db) > 35) moves.push(`arcs about ${Math.abs(Math.round(db / 5) * 5)} degrees around ${who}`);
+    const r = b.dist / Math.max(0.1, a.dist);
+    if (r < 0.7) moves.push("pushes in closer");
+    else if (r > 1.4) moves.push("pulls back");
+    if (subject && subject.keys.length > 1 && !moves.length) moves.push(`tracks along with ${who} at the same distance`);
+    else if (subject && subject.keys.length > 1) moves.push(`keeping pace with ${who}`);
+    if (Math.abs(b.lens - a.lens) > 8) moves.push(`while the lens goes from ${Math.round(a.lens)} to ${Math.round(b.lens)} mm`);
+    parts.push(`${a.t}-${b.t} s: it ${moves.join(", ") || "holds"}, ending ${where(b)}${b.facing ? `; ${who} is ${b.facing}` : ""}.`);
+  }
+  if (spec.camera.handheld && spec.camera.handheld > 0.05) parts.push(spec.camera.handheld > 0.5 ? "Strong hand-held shake throughout." : "A light hand-held float throughout.");
+  return parts.join(" ");
+}
+
+export async function renderBlocking(spec: BlockingSpec): Promise<{ output: string; contact_sheet: string; duration: number; frames: number; size: string; camera_text: string }> {
   const [width, height] = SIZES[spec.aspect ?? "16:9"];
   const fps = 24;
   const frames = Math.round(spec.duration * fps);
@@ -244,7 +362,7 @@ export async function renderBlocking(spec: BlockingSpec): Promise<{ output: stri
   const contact_sheet = spec.output.replace(/\.mp4$/i, "") + "-sheet.jpg";
   const every = Math.max(1 / fps, spec.duration / 8);
   await runFfmpeg(["-y", "-i", spec.output, "-vf", `fps=1/${every.toFixed(4)},scale=${width >= height ? 480 : 270}:-2,tile=4x2`, "-frames:v", "1", contact_sheet]);
-  return { output: spec.output, contact_sheet, duration: frames / fps, frames, size: `${width}x${height}` };
+  return { output: spec.output, contact_sheet, duration: frames / fps, frames, size: `${width}x${height}`, camera_text: describeCamera(spec) };
 }
 
 /* ---------- storyboard ---------- */

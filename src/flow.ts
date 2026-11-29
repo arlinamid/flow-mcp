@@ -2,7 +2,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { homedir, tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import type { Locator, Page } from "playwright-core";
-import { HOME_DIR, getFlowPage, inEnglish } from "./chrome.js";
+import { HOME_DIR, getFlowPage, inEnglish, runningMode } from "./chrome.js";
 import type { Job } from "./queue.js";
 import { extractZip } from "./platform.js";
 import { cutVideoPart } from "./chain.js";
@@ -484,16 +484,18 @@ async function applySettings(page: Page, job: Job): Promise<number> {
 }
 
 const ASSET_PREFIX = "asset:";
+const VIDEO_EXT = /\.(mp4|mov|webm|m4v)$/i;
 
 // Waits for THIS upload by its own name until Flow has finished processing it (its picture carries a media id), so
 // a half-processed upload can never be taken for the next generation's result.
 async function waitForUpload(page: Page, name: string, timeoutMs: number): Promise<void> {
-  // Images get a data-media-id once processed. A video tile never has one (only a thumbnail), so for a video the
-  // finished state is its thumbnail with no "NN%" left on the tile. NOT seen live for an uploaded video yet: the
-  // first video upload stopped at Flow's rights dialog (2026-11-29), which is the user's to answer.
-  const sel = name.replace(/"/g, '\\"');
-  const tile = /\.(mp4|mov|webm|m4v)$/i.test(name)
-    ? page.locator(`flow-grid-tile-container[aria-label="${sel}"]:has(flow-video-tile img)`).filter({ hasNotText: /\d+%/ })
+  // Images get a data-media-id once processed and keep their file name as the title. An uploaded VIDEO (mapped
+  // 2026-11-29) is titled WITHOUT its extension ("fm-7e2affff-vref1") and, once processed, its tile holds a <video>
+  // and no image or media id; a "NN%" shows while it processes.
+  const isVideo = VIDEO_EXT.test(name);
+  const sel = (isVideo ? name.replace(VIDEO_EXT, "") : name).replace(/"/g, '\\"');
+  const tile = isVideo
+    ? page.locator(`flow-grid-tile-container[aria-label="${sel}"]:has(flow-video-tile):is(:has(video), :has(img))`).filter({ hasNotText: /\d+%/ })
     : page.locator(`flow-grid-tile-container[aria-label="${sel}"]:has([data-media-id])`);
   await tile
     .first()
@@ -517,23 +519,42 @@ async function uploadAsset(page: Page, job: Job, file: string, label: string): P
   const chooser = page.waitForEvent("filechooser", { timeout: 10_000 });
   await page.getByRole("menuitem", { name: "Upload", exact: true }).click();
   await (await chooser).setFiles(staged);
-  await answerRightsDialog(page, name);
-  await waitForUpload(page, name, 90_000);
-  return name;
+  await answerRightsDialog(page, name, job);
+  await waitForUpload(page, name, 90_000).catch((err) => {
+    throw VIDEO_EXT.test(name) ? new Error(`The video "${name}" did not appear in Flow (was the rights question cancelled?). Nothing was spent.`) : err;
+  });
+  // Flow titles an uploaded video without its extension, and the pickers list it under that title.
+  return VIDEO_EXT.test(name) ? name.replace(VIDEO_EXT, "") : name;
 }
 
 // Uploading a VIDEO opens "Rights to use this video" (Cancel / I agree / I agree, do not show again), mapped
-// 2026-11-29. Saying the user holds the rights is the user's statement to make, never ours: cancel, and tell them how
-// to answer it once themselves.
-async function answerRightsDialog(page: Page, name: string): Promise<void> {
+// 2026-11-29. Saying the user holds the rights is the user's statement to make, never ours: flow-mcp never presses
+// I agree. With the Flow window visible it WAITS for the user to answer it there (FLOW_MCP_RIGHTS_WAIT_MS, default
+// 2 minutes) and carries on; headless, or when nobody answers, it cancels and says how to answer it once.
+async function answerRightsDialog(page: Page, name: string, job?: Job): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Rights to use this video" });
   if (!(await dialog.waitFor({ state: "visible", timeout: 4000 }).then(() => true, () => false))) return;
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click().catch(() => undefined);
-  throw new Error(
-    `Flow asks you to confirm you have the rights to the video you upload ("${name}"), and only you can answer that. ` +
-      `Upload any video once yourself in Flow (+ -> Upload) and choose "I agree, do not show again", then run this again. ` +
-      `Or pass a video that is already in the project as "asset:<title>". Nothing was uploaded or spent.`,
-  );
+  const refuse = (why: string) =>
+    new Error(
+      `Flow asks you to confirm you have the rights to the video you upload ("${name}"), and only you can answer that${why}. ` +
+        `In the Flow window, answer it when it appears (choose "I agree, do not show again" so it stops asking), or upload any video once yourself (+ -> Upload) and answer it there. ` +
+        `Or pass a video that is already in the project as "asset:<title>". Nothing was spent.`,
+    );
+  if ((await runningMode()) !== "visible") {
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click().catch(() => undefined);
+    throw refuse(" (the Flow Chrome is headless, so there is no window to answer it in)");
+  }
+  const waitMs = Number(process.env.FLOW_MCP_RIGHTS_WAIT_MS ?? 120_000);
+  const before = job?.progress;
+  if (job) job.progress = "waiting for you: answer Flow's 'Rights to use this video' question in the Flow window";
+  await page.bringToFront().catch(() => undefined);
+  const answered = await dialog.waitFor({ state: "hidden", timeout: waitMs }).then(() => true, () => false);
+  if (job) job.progress = before;
+  if (!answered) {
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click().catch(() => undefined);
+    throw refuse(` (nobody answered it within ${Math.round(waitMs / 1000)} s)`);
+  }
+  // Cancel also closes it; then the upload never appears, and the caller's wait for the tile says so.
 }
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1399,9 +1420,11 @@ export async function runGeneration(job: Job): Promise<string[]> {
   await removeIngredientChips(page);
 
   const videoRefs = s.type === "video" ? (s.reference_videos ?? []) : [];
-  job.credits = await applySettings(page, job);
-  // With video ingredients the real quote only exists once they are attached (they set the length); checked below.
-  if (!videoRefs.length && job.credits > s.max_credits) {
+  const preQuote = await applySettings(page, job);
+  // With video ingredients the real quote only exists once they are attached (they set the length); checked below,
+  // and until then the job carries no credit figure (a failed upload reported "12 credits" with nothing spent).
+  job.credits = videoRefs.length ? undefined : preQuote;
+  if (!videoRefs.length && preQuote > s.max_credits) {
     throw new Error(
       `Flow quotes ${job.credits} credits for this scene, above max_credits=${s.max_credits}. Nothing was generated. Raise max_credits or pick a cheaper model/duration/variants.`,
     );
@@ -1832,12 +1855,27 @@ export async function createCharacter(c: CharacterParams, job?: Job): Promise<{ 
   await dismissOverlays(page);
   await scrollToTop(page);
 
-  await openProjectNav(page, "Characters");
-  await pause(page, 1500);
-  // With no characters yet Flow jumps straight to the creation page.
-  const create = page.getByRole("button", { name: "New character" });
-  if (await create.isVisible().catch(() => false)) await create.click();
-  await page.waitForURL(/\/character$/, { timeout: 15_000 });
+  // Flow dropped the "New character" tile from the Characters view (2026-11-29: the view lists characters and the
+  // address stays on the project, so flow_character timed out waiting for /character). The top bar's Add media menu
+  // has "Create character", which opens /character. The old route stays as the fallback.
+  const viaMenu = async () => {
+    await page.getByRole("button", { name: "Add media menu" }).click({ timeout: 5000 });
+    const item = page.getByRole("menuitem", { name: "Create character", exact: true });
+    if (!(await item.waitFor({ state: "visible", timeout: 4000 }).then(() => true, () => false))) {
+      await page.keyboard.press("Escape");
+      return false;
+    }
+    await item.click();
+    return page.waitForURL(/\/character$/, { timeout: 15_000 }).then(() => true, () => false);
+  };
+  if (!(await viaMenu().catch(() => false))) {
+    await openProjectNav(page, "Characters");
+    await pause(page, 1500);
+    // With no characters yet Flow jumps straight to the creation page.
+    const create = page.getByRole("button", { name: "New character" });
+    if (await create.isVisible().catch(() => false)) await create.click();
+    await page.waitForURL(/\/character$/, { timeout: 15_000 });
+  }
 
   if (image.startsWith(ASSET_PREFIX)) {
     const title = image.slice(ASSET_PREFIX.length).trim();

@@ -3,7 +3,9 @@
 All notable changes to this fork of flow-mcp. The original project is
 [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork's line starts after its 0.3.0.
 
-## Unreleased
+## 0.5.0 - 2026-11-30
+
+The Studio panel catches up with the MCP and gets a line to the assistant: Claude can read your requests in the panel and answer with prompts you apply in one click. Lighting becomes part of every prompt. The server now has 35 tools.
 
 ### Added
 - **Panel ↔ Claude.** The Studio panel and the assistant talk to each other:

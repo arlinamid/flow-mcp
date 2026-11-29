@@ -188,11 +188,20 @@ or from the `studio` link `flow_status` returns. The browser then remembers it i
 
 ---
 
+## Skills
+
+flow-mcp also serves **workflow guides as MCP skills** (the `io.modelcontextprotocol/skills` extension,
+SEP-2640): step-by-step instructions for a short film, a UGC product ad, captions, image batches and
+narration, in [`skills/`](skills/). Apps that support MCP skills (Claude Code, Claude on the web,
+VS Code Copilot and others) find them on their own; in other apps the assistant reads them with the
+`flow_skills` tool. Add or edit a folder with a `SKILL.md` there and restart the server to publish it.
+
 ## Tools
 
 | Tool | Purpose |
 |---|---|
 | `flow_status` | Session state (signed in, project open, plan, credits left), queue, pacing, prompt playbook |
+| `flow_skills` | The workflow guides (short film, UGC ad, captions, image batches, narration), for apps without MCP skills support |
 | `flow_generate` | Queue scenes: prompt, image or video, model, aspect, duration, resolution, variants, first/last frame, reference images, `max_credits` cap |
 | `flow_wait` | Wait for jobs, or for the task id of a slow call; returns file paths and results. Answers within about 40 s, so call again until `finished` is true |
 | `flow_cancel` | Cancel a job that has not started |

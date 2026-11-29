@@ -26,6 +26,21 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   results, validation errors as isError. Test without Chrome: FLOW_MCP_PORT=8799 + scratch FLOW_MCP_HOME/FLOW_MCP_OUTPUT,
   call only tools that never touch Flow (flow_techniques, flow_voices, flow_wait).
 
+## Skills over MCP (2026-11-29, the user's call)
+
+- skills/<name>/SKILL.md (Agent Skills format: frontmatter name = folder name, description says when to use) are
+  served through the SDK's Skills extension (SEP-2640, Final): index.ts `loadSkills(SKILLS_DIR)` once at startup,
+  `skills?.attach(server)` in buildServer, which declares `resources` + `extensions["io.modelcontextprotocol/skills"]`
+  ({directoryRead:true}) and serves skills/list, skills/get and skill:// resources (digest-checked). `flow_skills`
+  serves the same files to apps without the extension (Claude Desktop, Cursor). Skills: flow-short-film (+
+  references/PROMPTS.md, STORY.md), flow-ugc-ad, flow-captions, flow-image-batch, flow-narration. Edits on disk need a
+  server restart (or catalog.reload()). A broken skill is skipped with a stderr warning, never fatal.
+- Client support (modelcontextprotocol docs/extensions/client-matrix.mdx, 2026-11-29): Skills - Claude Code, Claude
+  web, VS Code Copilot, MCPJam, Glean, OpenCode...; NOT Claude Desktop. Tasks - Claude Code, Claude web, MCPJam, Glean.
+- Keep the skills in step with the tools: when a tool's arguments or a hard-won lesson change, update the skill too.
+- Verified with the SDK's SkillsClient on both eras: 5 skills listed, get by uri, SKILL.md + reference read with digest
+  check, flow_skills list/read and its ../ refusal.
+
 ## Approvals and background work inside MCP (2026-11-29, the user's call)
 
 - Spending credits and trashing are approved BY THE USER through MCP elicitation, not by the model: flow_generate (when
@@ -38,7 +53,7 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
 - Verified with the v2 client, both eras: decline queues nothing; accept on a video capped at max_credits 0 queued it
   and Flow's quote (4) stopped it; no-prompt client + edit without the flag refused; trash decline/accept.
 - BACKGROUND: the 2026-07-28 Tasks extension (io.modelcontextprotocol/tasks, tasks/get + tasks/cancel) is NOT in SDK
-  2.4 (roadmap typescript-sdk#2189; tasks/* are refused by default) and no client speaks it yet. Background work stays
+  2.4 (roadmap typescript-sdk#2189; tasks/* are refused by default). Claude Code and Claude web DO support it. Background work stays
   in-band: generations queue and return job ids, every other slow tool answers still_working + task_id after 45 s and
   sends progress every 10 s; flow_wait collects both. Revisit when the SDK ships the extension.
 

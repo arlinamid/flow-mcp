@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, type CallToolResult, type InputRequiredResult, type ServerContext } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
 import { z } from "zod";
 import { LocalCore, shapes, type Core } from "./core.js";
 import { PLAYBOOK } from "./playbook.js";
@@ -108,6 +111,33 @@ async function waitFor({ job_ids, timeout_seconds }: { job_ids?: string[]; timeo
   return mine.length ? { ...queued, finished: queued.finished && tasksFinished, tasks: done } : queued;
 }
 
+// ---- Skills (MCP Skills extension, SEP-2640) --------------------------------------------------------------------------
+// Workflow guides live in skills/<name>/SKILL.md (Agent Skills format). Clients that speak io.modelcontextprotocol/skills
+// (Claude Code, Claude on the web, VS Code Copilot...) discover them with skills/list and read them as skill:// resources.
+// flow_skills serves the same files to apps without the extension. A broken skill is skipped with a warning on stderr;
+// it never stops the server.
+const SKILLS_DIR = fileURLToPath(new URL("../skills", import.meta.url));
+const skills = existsSync(SKILLS_DIR)
+  ? await loadSkills(SKILLS_DIR, { onWarning: (w) => console.error(`flow-mcp skill ${w.path}: ${w.message}`) }).catch((err: Error) => {
+      console.error(`flow-mcp: skills not served: ${err.message}`);
+      return undefined;
+    })
+  : undefined;
+
+function skillGuide({ name, file }: { name?: string; file?: string }): unknown {
+  const entries = (skills?.entries ?? []).map((e) => ({ name: e.frontmatter.name, description: e.frontmatter.description }));
+  if (!name) return { skills: entries, note: "Pass a name to read its SKILL.md, and file (e.g. references/PROMPTS.md) for a file it links to." };
+  if (!entries.some((e) => e.name === name)) throw new Error(`No skill "${name}". Skills: ${entries.map((e) => e.name).join(", ")}.`);
+  const dir = join(SKILLS_DIR, name);
+  const path = resolve(dir, file ?? "SKILL.md");
+  const rel = relative(dir, path);
+  if (rel.startsWith("..") || resolve(path) === resolve(dir) || !existsSync(path)) {
+    const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => relative(dir, join(d.parentPath, d.name)).replace(/\\/g, "/"));
+    throw new Error(`Skill "${name}" has no file "${file}". Files: ${files.join(", ")}.`);
+  }
+  return { skill: name, file: rel.replace(/\\/g, "/"), text: readFileSync(path, "utf8") };
+}
+
 // ---- Approvals inside MCP ------------------------------------------------------------------------------------------
 // Spending credits and deleting are the user's call, so where the app can show a prompt (elicitation) flow-mcp asks
 // the user itself instead of trusting the model to have asked. It is written once in the 2026-07-28 form (an
@@ -165,7 +195,8 @@ const INSTRUCTIONS =
   "the user must fix before generating and returns the prompt playbook. Anything that spends credits (videos, flow_edit, " +
   "flow_continue, retries of videos) or moves media to Flow's Trash needs the user's OK: apps with approval prompts get " +
   "asked by flow-mcp itself; elsewhere ask the user before calling. Images are free. Slow calls answer still_working " +
-  "with a task_id: collect it with flow_wait instead of calling the tool again.";
+  "with a task_id: collect it with flow_wait instead of calling the tool again. Workflow guides (short film, UGC ad, " +
+  "captions, image batches, narration) are served as MCP skills; apps without skills support read them with flow_skills.";
 
 // One McpServer per connection, built by serveStdio: it serves 2026-07-28 clients (server/discover, per-request _meta)
 // and 2025-era clients (initialize) from the same tool list. Jobs and slow-call tasks live outside the factory, so they
@@ -181,6 +212,7 @@ function buildServer(): McpServer {
     },
     { capabilities: { tools: { listChanged: false } }, instructions: INSTRUCTIONS },
   );
+  skills?.attach(server);
 
   server.registerTool(
     "flow_status",
@@ -192,6 +224,21 @@ function buildServer(): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     (args) => reply(core.status(args), { studio, playbook: PLAYBOOK, ...(tasks.size ? { slow_calls: [...tasks.values()].map(({ result, ...t }) => t) } : {}) }),
+  );
+
+  server.registerTool(
+    "flow_skills",
+    {
+      title: "Workflow guides",
+      description:
+        "Step-by-step guides for making things with flow-mcp: a short film, a UGC product ad, captions, image batches, narration. With no name it lists them; with a name it returns that guide's SKILL.md, and `file` returns a file it links to. The same guides are served as MCP skills to apps that support them.",
+      inputSchema: z.object({
+        name: z.string().optional().describe("Skill name from the list, e.g. 'flow-short-film'."),
+        file: z.string().optional().describe("A file inside the skill, e.g. 'references/PROMPTS.md'. Default SKILL.md."),
+      }),
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    (args) => reply(Promise.resolve().then(() => skillGuide(args))),
   );
 
   server.registerTool(

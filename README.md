@@ -29,8 +29,8 @@ New here? [GETTING-STARTED.md](GETTING-STARTED.md) takes you from nothing to you
 | **A Google AI Studio key** *(optional, free)* | Only for the Google narration voices. See below |
 | **whisper.cpp** *(optional, free)* | Only for captions: it hears the words, on your computer. Mac: `brew install whisper-cpp` · Windows: `whisper-cli.exe` from [the whisper.cpp releases](https://github.com/ggml-org/whisper.cpp/releases), on your PATH. The speech model it needs downloads by itself the first time you caption a video: 148 MB for English, 574 MB for any other language |
 
-A display must stay awake: the Chrome window is really being driven, so the machine cannot be
-headless or asleep mid-run.
+The computer must stay awake during a run. Flow uses visible Chrome by default. After signing in,
+you can run the dedicated browser headlessly.
 
 ---
 
@@ -60,6 +60,13 @@ That opens the dedicated Chrome window. Sign into Google by hand, open (or creat
 and leave the window open. The program never types your password; it only uses the session you
 created. That Chrome profile lives in `~/.flow-mcp/chrome-profile` and is separate from your
 everyday browser.
+
+For headless runs, finish sign-in, close the dedicated Flow Chrome window, and set
+`FLOW_MCP_HEADLESS=1` in the environment of the server that drives Flow. In Codex, add
+`env = { FLOW_MCP_HEADLESS = "1" }` under `[mcp_servers.flow]` in your Codex config.
+Restart the server (including Flow Studio if it owns the session). Headless Chrome reuses the
+same profile. If Google asks you to sign in again, finish any active jobs, close the dedicated
+headless Chrome process, and run `npm run login`, which opens a visible window.
 
 ---
 

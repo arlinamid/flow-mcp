@@ -31,6 +31,7 @@ const CHROME_PATHS = [
 ].filter((p): p is string => Boolean(p));
 
 let browser: Browser | null = null;
+let browserHeadless: boolean | undefined;
 
 async function cdpUp(): Promise<boolean> {
   try {
@@ -49,7 +50,7 @@ export function chromeExecutable(): string {
   return chromePath;
 }
 
-async function launchChrome(): Promise<void> {
+async function launchChrome(headless: boolean): Promise<void> {
   const chromePath = chromeExecutable();
   mkdirSync(PROFILE_DIR, { recursive: true });
   const child = spawn(
@@ -57,11 +58,12 @@ async function launchChrome(): Promise<void> {
     [
       `--user-data-dir=${PROFILE_DIR}`,
       `--remote-debugging-port=${CDP_PORT}`,
+      ...(headless ? ["--headless", "--window-size=1440,900"] : []),
       "--no-first-run",
       "--no-default-browser-check",
       inEnglish(FLOW_URL),
     ],
-    { detached: true, stdio: "ignore" },
+    { detached: true, stdio: "ignore", windowsHide: headless },
   );
   child.unref();
   for (let i = 0; i < 40; i++) {
@@ -71,15 +73,21 @@ async function launchChrome(): Promise<void> {
   throw new Error(`Chrome started but CDP port ${CDP_PORT} never came up.`);
 }
 
-export async function getBrowser(): Promise<Browser> {
-  if (browser?.isConnected()) return browser;
-  if (!(await cdpUp())) await launchChrome();
+export async function getBrowser(headless = process.env.FLOW_MCP_HEADLESS === "1"): Promise<Browser> {
+  if (browser?.isConnected() && browserHeadless === headless) return browser;
+  if (!(await cdpUp())) await launchChrome(headless);
+  const version = await fetch(`${CDP_URL}/json/version`, { signal: AbortSignal.timeout(3000) });
+  const details = await version.json() as { "User-Agent"?: string };
+  if (/HeadlessChrome\//.test(details["User-Agent"] ?? "") !== headless) {
+    throw new Error(`Flow Chrome on port ${CDP_PORT} is already running in ${headless ? "visible" : "headless"} mode. Finish active jobs and close that dedicated Chrome instance before switching modes.`);
+  }
   browser = await chromium.connectOverCDP(CDP_URL);
+  browserHeadless = headless;
   return browser;
 }
 
-export async function getFlowPage(): Promise<Page> {
-  const b = await getBrowser();
+export async function getFlowPage(headless = process.env.FLOW_MCP_HEADLESS === "1"): Promise<Page> {
+  const b = await getBrowser(headless);
   const context = b.contexts()[0];
   if (!context) throw new Error("Chrome has no browser context; restart the Flow Chrome window.");
   const existing = context.pages().find((p) => FLOW_HOSTS.test(p.url()));

@@ -40,8 +40,8 @@ and connects the tool to itself, so there is no separate "connect" step.
 
 **1.** Open your assistant and paste this:
 
-> *Set up Flow MCP from https://github.com/GTAI-1/flow-mcp for me. Install anything it needs that I don't
-> have yet (Node.js 22 or newer, Google Chrome, FFmpeg and whisper.cpp), put it in my home folder, build
+> *Set up Flow MCP from https://github.com/arlinamid/flow-mcp for me. Install anything it needs that I don't
+> have yet (Node.js 20 or newer, Google Chrome, FFmpeg and whisper.cpp), put it in my home folder, build
 > it, connect it to yourself, then run `npm run login`.*
 
 It asks your permission before each step. Say yes.
@@ -107,7 +107,7 @@ cd ~
 ```
 
 ```bash
-git clone https://github.com/GTAI-1/flow-mcp.git
+git clone https://github.com/arlinamid/flow-mcp.git
 ```
 
 ```bash

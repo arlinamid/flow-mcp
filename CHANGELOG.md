@@ -3,6 +3,25 @@
 All notable changes to this fork of flow-mcp. The original project is
 [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork's line starts after its 0.3.0.
 
+## Unreleased
+
+### Added
+- **A real test suite.** `npm test` builds and runs `test/` with Node's own runner, no new dependencies. It covers:
+  - the prompt rules;
+  - the panel thread;
+  - the MCP surface;
+  - MCP Tasks regression for both protocols: 2026-07-28, validated against ext-tasks' schemas, and 2025-11-25 through its session client, including cancel, restart persistence and orphaned tasks;
+  - previs renders;
+  - the Studio server's token, host and range handling.
+
+  Nothing touches Flow.
+- **CI** on Windows, macOS and Linux with Node 20 and 22 (`.github/workflows/ci.yml`).
+
+### Fixed
+- **Install instructions:** README and GETTING-STARTED cloned the original repository; they now point at this fork. The README says it is a fork and credits the original.
+- **Node requirement:** stated consistently as 20 or newer (22 LTS recommended), matching `engines` and every dependency.
+- **package.json:** the description says what the server does now, and the repository, homepage and bugs fields point at the fork.
+
 ## 0.5.0 - 2026-11-30
 
 The Studio panel catches up with the MCP and gets a line to the assistant: Claude can read your requests in the panel and answer with prompts you apply in one click. Lighting becomes part of every prompt. The server now has 35 tools.

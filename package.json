@@ -1,14 +1,15 @@
 {
   "name": "flow-mcp",
   "version": "0.5.0",
-  "description": "Local MCP server that drives Google Flow in a dedicated Chrome profile",
+  "description": "MCP 2.0 server that drives Google Flow with your own credits: shots, stills, characters, previs (storyboards, 3D blocking), narration, captions, editing and delivery, plus a Studio panel connected to Claude",
   "main": "dist/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "npm run build && node scripts/test.mjs",
     "build": "tsc",
     "start": "node dist/index.js",
     "login": "node dist/login.js",
-    "studio": "node dist/studio.js"
+    "studio": "node dist/studio.js",
+    "test:only": "node scripts/test.mjs"
   },
   "keywords": [],
   "author": "",
@@ -33,5 +34,13 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arlinamid/flow-mcp.git"
+  },
+  "homepage": "https://github.com/arlinamid/flow-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/arlinamid/flow-mcp/issues"
   }
 }

@@ -12,6 +12,8 @@ Claude / Codex ──stdio──> flow-mcp ──Chrome DevTools Protocol──>
 ```
 
 **MCP** = Model Context Protocol, the standard that lets Claude use outside tools.
+
+This is a fork of [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp). It moves the server to the MCP 2.0 generation (SDK v2, Tasks, Skills, approvals) and adds the studio, previs and panel tools; see [CHANGELOG.md](CHANGELOG.md).
 New here? [GETTING-STARTED.md](GETTING-STARTED.md) takes you from nothing to your first video, step by step, and
 [OVERVIEW.md](OVERVIEW.md) explains what it does in plain English, with no code names. [examples/](examples/) shows real
 runs, with their exact tool calls, finished clips and what was measured. What changed in each release: [CHANGELOG.md](CHANGELOG.md).
@@ -23,7 +25,7 @@ runs, with their exact tool calls, finished clips and what was measured. What ch
 | | |
 |---|---|
 | **macOS or Windows 10/11** | Developed and tested on macOS. Windows is supported (Chrome, the Recycle Bin and the panel launcher all have Windows versions), but it hasn't been run on a real PC yet, so please report anything that breaks |
-| **Node.js 22 or newer** | `node --version` |
+| **Node.js 20 or newer** (22 LTS recommended) | `node --version` |
 | **Google Chrome** | Any recent version |
 | **A Google account** | Free. Flow gives every account 50 credits a day; a paid Google AI plan adds more and unlocks 1080p downloads. Developed on a Pro plan |
 | **FFmpeg and ffprobe** *(for local media work)* | Used for assembly, narration, captions and finishing. The installers in `scripts/install-ffmpeg.ps1` (Windows) and `scripts/install-ffmpeg.sh` (macOS/Linux) check the build and configure the paths. |
@@ -38,7 +40,7 @@ you can run the dedicated browser headlessly.
 ## Install
 
 ```bash
-git clone https://github.com/GTAI-1/flow-mcp.git
+git clone https://github.com/arlinamid/flow-mcp.git
 cd flow-mcp
 npm install
 npm run build
@@ -340,6 +342,23 @@ key → Save key**. It's checked with Google before it's saved, and stored only 
 - Environment variables: `GEMINI_API_KEY`, `FLOW_MCP_PORT` (8787), `FLOW_MCP_OUTPUT`,
   `FLOW_MCP_HOME`, `FLOW_MCP_CDP_PORT` (9333), `FLOW_MCP_CHROME`, `FLOW_MCP_PAUSE_MIN_S`,
   `FLOW_MCP_PAUSE_MAX_S`.
+
+## Testing
+
+```bash
+npm test                 # builds, then runs everything in test/
+npm run test:only -- mcp # only the files whose name contains "mcp"
+```
+
+The suite covers:
+- the prompt rules and advice;
+- the panel thread;
+- the MCP surface (tools, schemas, structured results, resources, skills);
+- the **MCP Tasks** protocols: the 2026-07-28 extension, validated against ext-tasks' own schemas, and 2025-11-25, through its session client. This includes cancel, restart persistence and orphaned tasks;
+- the previs renderers;
+- the Studio server's token, host and range handling.
+
+Nothing touches Google Flow or spends credits. Tests that need ffmpeg or Google Chrome skip themselves when those are missing. CI runs the suite on Windows, macOS and Linux with Node 20 and 22. Flow itself is exercised by hand with `node scripts/e2e.mjs`, which spends credits unless the scenes are images.
 
 ## If something goes wrong
 

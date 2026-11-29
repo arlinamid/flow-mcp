@@ -14,6 +14,7 @@ import { characterLook, createCharacter, createProject, downloadAsset, downloadC
 import { JobQueue, type Job } from "./queue.js";
 import { BIN, COMPUTER, moveToBin } from "./platform.js";
 import { TECHNIQUES, techniqueById } from "./techniques.js";
+import { adviseEdit, adviseScene, clipSeconds, composeEditPrompt, composePrompt, secondsFor, spokenWords } from "./promptcraft.js";
 
 export const OUTPUT_ROOT = process.env.FLOW_MCP_OUTPUT ?? join(homedir(), "flow-mcp-out");
 const words = (s: string) => s.split(/[^a-z0-9]+/i).filter((w) => w.length > 3).map((w) => w.toLowerCase());
@@ -65,6 +66,10 @@ const sceneSchema = z.object({
     .boolean()
     .optional()
     .describe("Video only: true when words SHOULD appear in the picture (a sign, a title card). By default every video prompt forbids subtitles and on-screen text, because Omni otherwise burns in its own garbled captions."),
+  cuts: z
+    .boolean()
+    .optional()
+    .describe("Video only: true lets the clip cut between camera setups. By default every video prompt asks for ONE continuous shot, because Omni otherwise turns a prompt into a little multi-shot story."),
   outfit: z
     .string()
     .max(300)
@@ -350,7 +355,7 @@ export const shapes = {
   edit: {
     project: z.string().min(1).describe("Local folder for the edited clip."),
     asset: z.string().min(1).describe("Title (or title prefix) of a video already in the Flow project; see flow_assets."),
-    prompt: z.string().min(1).describe("What to change, e.g. 'change the time of day to golden hour', 'remove the cup', 'make it snow'."),
+    prompt: z.string().min(1).describe("The ONE change to make, e.g. 'change the time of day to golden hour', 'remove the cup', 'make it snow'. Say only what changes; flow-mcp adds 'keep everything else exactly the same'."),
     acknowledge_cost: z
       .literal(true)
       .optional()
@@ -431,7 +436,14 @@ export const shapes = {
     personality: z.string().max(500).optional().describe("How the character acts; Flow uses it when crafting scenes."),
     voice: z.string().optional().describe("Flow voice name, e.g. 'Charon' (male, informative) or 'Aoede' (female, breezy)."),
   },
-  techniques: { category: z.enum(["camera", "product", "transition", "image"]).optional() },
+  techniques: { category: z.enum(["camera", "product", "transition", "effect", "image"]).optional() },
+  prompt_check: {
+    scenes: z
+      .array(sceneSchema)
+      .min(1)
+      .max(100)
+      .describe("The scenes exactly as they would go to flow_generate."),
+  },
 };
 
 type Args<K extends keyof typeof shapes> = z.infer<z.ZodObject<(typeof shapes)[K]>>;
@@ -464,6 +476,7 @@ export interface Core {
   download(a: Args<"download">): Promise<unknown>;
   assemble(a: Args<"assemble">): Promise<unknown>;
   techniques(a: Args<"techniques">): Promise<unknown>;
+  prompt_check(a: Args<"prompt_check">): Promise<unknown>;
   voices(): Promise<unknown>;
   narrate(a: Args<"narrate">): Promise<unknown>;
   new_project(a: Args<"new_project">): Promise<unknown>;
@@ -601,36 +614,14 @@ export class LocalCore implements Core {
     const queued = this.queue.list().filter((j) => j.params.output_dir === output_dir).map((j) => Number(j.params.file_stem.match(/\d+/)?.[0] ?? 0));
     const offset = Math.max(0, ...onDisk, ...queued);
     const jobs: Job[] = [];
-    for (const [i, { chain_previous, reference_previous, technique, outfit, on_screen_text, ...scene }] of scenes.entries()) {
-      const phrase = technique ? techniqueById(technique)!.phrase : "";
-      // A referenced character must come out identical, not merely similar, so the scene says so explicitly. The
-      // wording stays medium-neutral: the same lock has to serve a flat cartoon character and a photoreal avatar.
-      const cast = (scene.reference_images ?? [])
-        .filter((r) => r.startsWith("asset:"))
-        .map((r) => r.slice(6).trim())
-        .filter((n) => characterLook(n) !== undefined || /^[\w .'-]{1,60}$/.test(n));
-      // With an outfit the lock still pins face, hair and build, but the clothes come from the scene: otherwise the
-      // saved look (Skye's denim shirt) fights a costume the prompt asks for.
-      const lock = cast.length
-        ? ` CHARACTER LOCK — ${cast.join(" and ")} must match the reference image exactly, as if copying it: same head shape and size, same face, same eyes, same hair, same skin, same build and proportions,${outfit ? "" : " same clothing items in the same colours,"} same hands, and the same rendering style and level of realism as the reference. Never redesign, ${outfit ? "" : "restyle, "}re-proportion, re-age or re-colour them${outfit ? "" : ", and never swap an item for a similar one"}.${cast
-            .map((n) => (characterLook(n) ? ` ${n} is exactly: ${characterLook(n)}.` : ""))
-            .join("")}${outfit ? ` WARDROBE IN THIS SCENE: ${outfit.trim().replace(/\.$/, "")}. This replaces any clothing in the reference image or the description above, and stays identical for the whole scene.` : ""}`
-        : "";
-      // Omni burns its own subtitles into talking clips now and then, garbled ("thyel", "voch"), even when the prompt
-      // says "no captions" near the end (protein soda clip 1, 15 credits). Every video therefore opens AND closes on it,
-      // unless the scene really wants words in the picture. Captions are added afterwards by flow_captions.
-      const noText = scene.type !== "image" && !on_screen_text;
-      const textFirst = noText ? "NO SUBTITLES, NO CAPTIONS, NO TEXT OF ANY KIND ON SCREEN. " : "";
-      const textLast = noText
-        ? " NO TEXT ON SCREEN: never add subtitles, captions, titles, speech transcripts, words or letters anywhere in the picture, at any moment; any speech is heard only, never written."
-        : "";
-      const inherit = reference_previous
-        ? " Match the previous image exactly for the subject's appearance, colour palette, lighting and rendering style; this is the same scene a moment later."
-        : "";
+    const advice: { scene: number; advice: string[] }[] = [];
+    for (const [i, { chain_previous, reference_previous, technique, outfit, on_screen_text, cuts, ...scene }] of scenes.entries()) {
+      const notes = adviseScene(scenes[i]);
+      if (notes.length) advice.push({ scene: offset + i + 1, advice: notes });
       jobs.push(
         this.queue.add({
           ...scene,
-          prompt: `${textFirst}${scene.prompt.trim().replace(/\.?$/, ".")}${phrase ? ` ${phrase}` : ""}${lock}${inherit}${textLast}`,
+          prompt: composePrompt(scenes[i]),
           chain_from: chain_previous ? jobs[i - 1].id : undefined,
           reference_from: reference_previous ? jobs[i - 1].id : undefined,
           output_dir,
@@ -638,7 +629,7 @@ export class LocalCore implements Core {
         }),
       );
     }
-    return { output_dir, jobs: jobs.map(jobView) };
+    return { output_dir, jobs: jobs.map(jobView), ...(advice.length ? { advice } : {}) };
   }
 
   async wait({ job_ids, timeout_seconds }: Args<"wait">) {
@@ -785,8 +776,9 @@ export class LocalCore implements Core {
 
   async edit({ project, asset, prompt, download_quality }: Args<"edit">) {
     const output_dir = projectDir(project);
-    const job = this.queue.add({ prompt, type: "video", max_credits: 0, edit_asset: asset, download_quality, output_dir, file_stem: this.nextStem(output_dir, "edit") });
-    return { output_dir, jobs: [jobView(job)] };
+    const job = this.queue.add({ prompt: composeEditPrompt(prompt), type: "video", max_credits: 0, edit_asset: asset, download_quality, output_dir, file_stem: this.nextStem(output_dir, "edit") });
+    const advice = adviseEdit(prompt);
+    return { output_dir, jobs: [jobView(job)], ...(advice.length ? { advice } : {}) };
   }
 
   // Flow's composer takes a start frame OR a character, never both; agent mode takes both, so this goes that way.
@@ -880,6 +872,7 @@ export class LocalCore implements Core {
   }
 
   voices = voicesHere;
+  prompt_check = promptCheckHere;
   narrate = narrateHere;
 
   async techniques({ category }: Args<"techniques">) {
@@ -889,6 +882,27 @@ export class LocalCore implements Core {
 
 // Narration never touches Chrome, so it runs in whichever process gets the call. A client then never depends on the
 // owner's code: Claude Desktop's own flow-mcp process can be a release behind until the user restarts the app.
+// Free and local: the exact prompt each scene would send, and what to fix before credits are spent.
+export async function promptCheckHere({ scenes }: Args<"prompt_check">) {
+  const unknown = scenes.find((s) => s.technique && !techniqueById(s.technique));
+  if (unknown) throw new Error(`Unknown technique "${unknown.technique}". Call flow_techniques for valid ids.`);
+  const checked = scenes.map((scene, i) => {
+    const words = scene.type === "image" || scene.on_screen_text ? 0 : spokenWords(scene.prompt);
+    return {
+      scene: i + 1,
+      type: scene.type,
+      ...(words ? { spoken_words: words, seconds: clipSeconds(scene) ?? null, seconds_needed: secondsFor(words) } : {}),
+      advice: adviseScene(scene),
+      prompt: composePrompt(scene),
+    };
+  });
+  const flagged = checked.filter((c) => c.advice.length).length;
+  return {
+    summary: flagged ? `${flagged} of ${checked.length} scene(s) have advice: fix them before spending credits.` : `All ${checked.length} scene(s) look ready.`,
+    scenes: checked,
+  };
+}
+
 export async function voicesHere() {
   // The panel words itself from these, so a PC never reads "this Mac".
   const place = { computer: COMPUTER, bin: BIN, platform: process.platform };

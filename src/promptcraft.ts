@@ -1,0 +1,171 @@
+// What flow-mcp adds to a scene's prompt before Flow sees it, and a free check of a scene before credits are spent.
+// Kept apart from core.ts so the exact text sent to Flow can be shown (flow_prompt_check) without touching Chrome.
+//
+// Sources for the rules that are not our own measurements (2026-11-29): Google DeepMind's Gemini Omni prompt guide as
+// quoted in novoads/agent-skills shared/skills/gemini-omni-flash/prompting/guide.md, Morphic's "Gemini Omni Flash 1.1"
+// how-to, and flaqai/awesome-gemini-omni-flash prompts/advanced-editing-camera.md. Where they disagree with something
+// measured in Flow, the measurement wins (see CLAUDE.md).
+
+import { characterLook } from "./flow.js";
+import { techniqueById } from "./techniques.js";
+
+export interface SceneText {
+  prompt: string;
+  type?: "video" | "image";
+  model?: string;
+  duration?: number;
+  technique?: string;
+  on_screen_text?: boolean;
+  cuts?: boolean;
+  outfit?: string;
+  reference_images?: string[];
+  reference_previous?: boolean;
+  first_frame?: string;
+  last_frame?: string;
+  chain_previous?: boolean;
+}
+
+/** Speech a clip can hold: about 2.8 words a second after the first second (Omni, measured by novoads on 2026-11-08). */
+export const WORDS_PER_SECOND = 2.8;
+export const wordsFit = (seconds: number) => Math.floor(Math.max(0, seconds - 1) * WORDS_PER_SECOND);
+export const secondsFor = (words: number) => Math.max(3, Math.ceil(1 + words / WORDS_PER_SECOND));
+
+const QUOTED = /"([^"]{2,})"|“([^”]{2,})”/g;
+/** The words inside double quotes: what the clip will say (or, with on_screen_text, show). */
+export function quotedLines(prompt: string): string[] {
+  return [...prompt.matchAll(QUOTED)].map((m) => (m[1] ?? m[2]).trim()).filter(Boolean);
+}
+// A number is said as words: "1990" is about four, "12" one or two. Close enough for pacing.
+const spokenCount = (line: string) =>
+  line
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w))
+    .reduce((n, w) => n + (/^\d{3,}$/.test(w.replace(/\D/g, "")) ? Math.ceil(w.replace(/\D/g, "").length / 1.5) : 1), 0);
+export const spokenWords = (prompt: string) => quotedLines(prompt).reduce((n, l) => n + spokenCount(l), 0);
+
+/** How long the clip will run, when it can be known before Flow quotes it. */
+export function clipSeconds(scene: SceneText): number | undefined {
+  if (scene.duration) return scene.duration;
+  if (/veo/i.test(scene.model ?? "")) return 8;
+  return undefined;
+}
+
+/** The exact prompt flow_generate sends to Flow for this scene. */
+export function composePrompt(scene: SceneText): string {
+  const video = scene.type !== "image";
+  const phrase = scene.technique ? (techniqueById(scene.technique)?.phrase ?? "") : "";
+  const outfit = scene.outfit;
+  // A referenced character must come out identical, not merely similar, so the scene says so explicitly. The
+  // wording stays medium-neutral: the same lock has to serve a flat cartoon character and a photoreal avatar.
+  const cast = (scene.reference_images ?? [])
+    .filter((r) => r.startsWith("asset:"))
+    .map((r) => r.slice(6).trim())
+    .filter((n) => characterLook(n) !== undefined || /^[\w .'-]{1,60}$/.test(n));
+  // With an outfit the lock still pins face, hair and build, but the clothes come from the scene: otherwise the
+  // saved look (Skye's denim shirt) fights a costume the prompt asks for.
+  const lock = cast.length
+    ? ` CHARACTER LOCK — ${cast.join(" and ")} must match the reference image exactly, as if copying it: same head shape and size, same face, same eyes, same hair, same skin, same build and proportions,${outfit ? "" : " same clothing items in the same colours,"} same hands, and the same rendering style and level of realism as the reference. Never redesign, ${outfit ? "" : "restyle, "}re-proportion, re-age or re-colour them${outfit ? "" : ", and never swap an item for a similar one"}.${cast
+        .map((n) => (characterLook(n) ? ` ${n} is exactly: ${characterLook(n)}.` : ""))
+        .join("")}${outfit ? ` WARDROBE IN THIS SCENE: ${outfit.trim().replace(/\.$/, "")}. This replaces any clothing in the reference image or the description above, and stays identical for the whole scene.` : ""}`
+    : "";
+  // Omni burns its own subtitles into talking clips now and then, garbled ("thyel", "voch"), even when the prompt
+  // says "no captions" near the end (protein soda clip 1, 15 credits). Every video therefore opens AND closes on it,
+  // unless the scene really wants words in the picture. Captions are added afterwards by flow_captions.
+  const noText = video && !scene.on_screen_text;
+  const textFirst = noText ? "NO SUBTITLES, NO CAPTIONS, NO TEXT OF ANY KIND ON SCREEN. " : "";
+  const textLast = noText
+    ? " NO TEXT ON SCREEN: never add subtitles, captions, titles, speech transcripts, words or letters anywhere in the picture, at any moment; any speech is heard only, never written."
+    : "";
+  // Omni builds a little multi-shot story by default when nothing says otherwise (Google's guide and Morphic both say
+  // so; our own jump cuts mid-clip agree). Every flow-mcp clip is planned as one shot, so it says so, unless the scene
+  // asks for cuts.
+  const oneShot = video && !scene.cuts ? " ONE CONTINUOUS SHOT: no cuts, no scene changes, no new camera setups from the first frame to the last." : "";
+  // Takes have opened on a stray syllable ("This.") and said a line twice (matcha v3). Google's own talking-clip
+  // prompts close with "nothing else is spoken", so a clip with quoted speech does too.
+  const speech =
+    video && !scene.on_screen_text && quotedLines(scene.prompt).length
+      ? " Only the quoted words are spoken, each line once, in order: nothing is said before the first line or after the last."
+      : "";
+  const inherit = scene.reference_previous
+    ? " Match the previous image exactly for the subject's appearance, colour palette, lighting and rendering style; this is the same scene a moment later."
+    : "";
+  return `${textFirst}${scene.prompt.trim().replace(/\.?$/, ".")}${phrase ? ` ${phrase}` : ""}${lock}${inherit}${oneShot}${speech}${textLast}`;
+}
+
+const SOUND = /\b(sound|sounds|audio|music|musical|song|beat|silence|silent|quiet|ambien(?:ce|t)|room tone|noise|hum|says?|said|speaks?|saying|whispers?|shouts?|voice|voiceover|narrat|dialogue|foley|footsteps|wind|rain|birds?|traffic|crowd noise|hear|heard)\b/i;
+const NUMBER: Record<string, number> = { four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, dozen: 12 };
+const PEOPLE = /\b(\d{1,2}|four|five|six|seven|eight|nine|ten|twelve|a dozen)\s+(?:[a-z-]+\s+)?(people|persons|men|women|kids|children|friends|dancers|players|characters|soldiers|students|guests|runners|workers)\b/gi;
+
+/** Advice for one scene, before anything is spent. Each line names the problem and what to do. */
+export function adviseScene(scene: SceneText): string[] {
+  const out: string[] = [];
+  const p = scene.prompt;
+  const video = scene.type !== "image";
+  if (!video) return out;
+  const words = spokenWords(p);
+  const seconds = clipSeconds(scene);
+  if (!scene.on_screen_text && words && seconds) {
+    const fits = wordsFit(seconds);
+    if (words > fits) {
+      out.push(`About ${words} spoken words in a ${seconds} s clip, which holds about ${fits} (2.8 a second after the first): the line gets rushed or cut off mid-word. Use duration ${secondsFor(words)} or split the line at a sentence end into two clips.`);
+    } else if (seconds >= 6 && words < fits * 0.45) {
+      out.push(`Only ${words} spoken words in ${seconds} s: a short line is spoken slowly or padded with extra words. ${secondsFor(words)} s fits it.`);
+    }
+  } else if (!scene.on_screen_text && words && !seconds) {
+    out.push(`About ${words} spoken words but no duration: set duration ${secondsFor(words)} (or more) so the line fits.`);
+  }
+  if (!SOUND.test(p)) {
+    out.push("Nothing says what we hear. Omni fills silence with generic background music: name the sound (ambience, effects, music) or write 'no music, only natural sound'.");
+  }
+  if (scene.on_screen_text) {
+    const lines = quotedLines(p);
+    if (!lines.length) out.push("on_screen_text is on but no exact words are in quotes: Omni invents the text. Put the words to show in double quotes.");
+    if (lines.some((l) => /[^\p{Script=Latin}\p{N}\p{P}\p{S}\s]/u.test(l))) out.push("On-screen text outside the Latin alphabet comes back as convincing nonsense glyphs. Add that text afterwards instead.");
+  }
+  let crowd = 0;
+  for (const m of p.matchAll(PEOPLE)) crowd = Math.max(crowd, Number(m[1]) || NUMBER[m[1].toLowerCase().replace(/^a /, "")] || 0);
+  if (crowd >= 4 || /\bcrowd\b(?! noise)/i.test(p)) {
+    out.push("Four or more people who each move get merged or drift. Keep it to three people that matter; anyone else is a still background.");
+  }
+  if (/\b(?:never|no|without|not|isn't|is not)\s+(?:a |the |any |holding (?:a |the )?|showing (?:a |the )?)?(?:phone|smartphone|camera|tripod|microphone|mic|selfie stick|ring light)\b/i.test(p)) {
+    out.push("Naming a device to rule it out puts one in the picture (a second iPhone appeared on a stand). Describe the camera instead: 'a fixed camera at her eye level, about 70 cm away'.");
+  }
+  if (/\b(?:clear|transparent|plastic) straw\b/i.test(p)) out.push("Liquid never visibly rises in a clear straw. Use an opaque paper straw, or have them drink from the rim.");
+  if (/\bupside[- ]down\b|\bend over end\b|\bflips? (?:it|the (?:bottle|can|phone|jar|tube|box))\b/i.test(p)) {
+    out.push("A product turned over loses which end is which: the cap jumps to the other end mid-turn. Keep its orientation fixed ('the lid stays at the top in every frame').");
+  }
+  if (/\b(?:turns?|takes?|swerves?)\s+(?:a\s+)?(?:the\s+)?(?:left|right|corner)\b|\bturns? into (?:a|the) (?:side )?(?:street|alley|road|lane)\b/i.test(p)) {
+    out.push("A turn while the camera travels with the subject reads as them sliding sideways. Keep them going straight and change the place around them, named from the first second.");
+  }
+  const refs = scene.reference_images?.length ?? 0;
+  if (refs && (scene.first_frame || scene.last_frame || scene.chain_previous)) {
+    out.push("Flow's composer takes reference images OR first/last frames, not both: the references will be skipped. Use flow_continue (agent mode) to have both.");
+  }
+  if (refs >= 2 && !/\breference|\bimage ?\d|\bfirst image|\bsecond image|\bfrom the (?:photo|picture|still)/i.test(p)) {
+    out.push("Several reference images and the prompt never says what each one is for. Give each one job ('the first image is the presenter, the second only sets the kitchen'), or the model copies backgrounds and props from all of them.");
+  }
+  if (/\b(?:then|next|after that)\b.*\b(?:cut to|we see|another shot)\b|\bcut to\b/i.test(p) && !scene.cuts) {
+    out.push("The prompt describes a cut, but the clip is asked to be one continuous shot. Set cuts: true, or make it two scenes.");
+  }
+  if (scene.technique && !techniqueById(scene.technique)) out.push(`Unknown technique "${scene.technique}" (flow_techniques lists them).`);
+  return out;
+}
+
+/** What flow_edit adds: Omni re-renders whatever an edit prompt describes, so it is told to leave the rest alone. */
+export function composeEditPrompt(change: string): string {
+  const c = change.trim().replace(/\.?$/, ".");
+  if (/\bkeep everything else\b|\beverything else (?:stays|the same|unchanged)\b/i.test(c)) return c;
+  return `${c} Change only that. Keep everything else exactly the same: the people, their faces, clothes and movements, the setting, the camera and its movement, the timing and the sound.`;
+}
+
+const CHANGE_VERB = /\b(change|add|remove|replace|make|turn|swap|delete|move|recolou?r|put)\b/gi;
+export function adviseEdit(change: string): string[] {
+  const out: string[] = [];
+  if ((change.match(CHANGE_VERB) ?? []).length >= 2) {
+    out.push("This asks for more than one change. Edits keep the scene steady when each asks for one thing: split it into separate flow_edit calls, one after another.");
+  }
+  if (change.split(/\s+/).length > 60) {
+    out.push("A long edit prompt re-describes the scene, and whatever is described may be redrawn. Say only what changes.");
+  }
+  return out;
+}

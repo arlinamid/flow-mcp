@@ -15,7 +15,8 @@ import { PLATFORM_IDS, PLATFORMS } from "./studio/platforms.js";
 import { qc } from "./studio/qc.js";
 import { TaskCancelled, activeTasks, installTasks, startTask, taskCreatedResult, taskFlavor, type TaskControl } from "./tasks.js";
 import { z } from "zod";
-import { LocalCore, shapes, type Core } from "./core.js";
+import { LocalCore, promptCheckHere, shapes, type Core } from "./core.js";
+import { adviseScene } from "./promptcraft.js";
 import { PLAYBOOK } from "./playbook.js";
 import { RemoteCore } from "./remote.js";
 import { startServer, studioUrl } from "./server.js";
@@ -350,12 +351,18 @@ function buildServer(): McpServer {
         const videos = args.scenes.filter((scene) => scene.type !== "image");
         if (!videos.length) return background(server, ctx, "flow_generate", 3000, followJobs(() => core.generate(args)));
         const ceiling = videos.reduce((sum, scene) => sum + scene.max_credits, 0);
+        // The user deciding on the spend sees the same pre-flight advice the model would get from flow_prompt_check.
+        const flagged = args.scenes.map((scene, i) => ({ n: i + 1, a: adviseScene(scene) })).filter((x) => x.a.length);
+        const advice = flagged.length
+          ? ` Before you agree: ${flagged.slice(0, 3).map((x) => `scene ${x.n}: ${x.a[0]}`).join(" ")}${flagged.length > 3 ? ` (+${flagged.length - 3} more scenes with advice)` : ""}`
+          : "";
         return gated(
           server,
           ctx,
           `Spend Google AI credits in Flow? ${videos.length} video clip(s) for "${args.project}", at most ${ceiling} credits in all. ` +
             `Each clip is checked against Flow's own quote first and skipped if it costs more than its cap.` +
-            (videos.length < args.scenes.length ? ` The ${args.scenes.length - videos.length} image(s) are free.` : ""),
+            (videos.length < args.scenes.length ? ` The ${args.scenes.length - videos.length} image(s) are free.` : "") +
+            advice,
           "No scenes were queued and nothing was spent.",
           () => background(server, ctx, "flow_generate", 5000, followJobs(() => core.generate(args))),
         );
@@ -456,7 +463,7 @@ function buildServer(): McpServer {
       {
         title: "Edit an existing video",
         description:
-          "Video-to-video edit of a clip already in the Flow project (relight, change weather/background, remove or restyle objects) using Flow's edit view. Queued like a generation; use flow_wait for the file. Spends credits without a prior quote (about 20 for a 4 s clip): flow-mcp asks the user in an approval prompt where the app supports one; otherwise ask the user and pass acknowledge_cost: true.",
+          "Video-to-video edit of a clip already in the Flow project (relight, change weather/background, remove or restyle objects) using Flow's edit view. Ask for ONE change per edit and describe only that change: flow-mcp adds 'keep everything else exactly the same' itself, and a long prompt that re-describes the scene gets the scene redrawn. After about four edits stacked on one clip, faces and details drift: go back to an earlier version. Queued like a generation; use flow_wait for the file. Spends credits without a prior quote (about 20 for a 4 s clip): flow-mcp asks the user in an approval prompt where the app supports one; otherwise ask the user and pass acknowledge_cost: true.",
         inputSchema: z.object(shapes.edit),
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       },
@@ -561,6 +568,18 @@ function buildServer(): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     (_args, ctx) => reply(patient("flow_characters", core.characters(), ctx)),
+  );
+
+  server.registerTool(
+    "flow_prompt_check",
+    {
+      title: "Check scenes before spending",
+      description:
+        "Free and instant, never touches Flow: shows the EXACT prompt flow_generate would send for each scene (with the no-subtitles, one-continuous-shot, spoken-words and character-lock clauses flow-mcp adds) and advice on what will likely go wrong: a spoken line too long or too short for the clip (about 2.8 words a second after the first), no sound described (Omni then adds generic music), four or more moving people, a device named to rule it out, a clear straw, a product flipped over, a turn while tracking, references with no stated job or skipped by frames, a cut inside a one-shot clip, non-Latin on-screen text. Run it on every paid batch and fix the advice first. Same input as flow_generate's scenes.",
+      inputSchema: z.object(shapes.prompt_check),
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    (args) => reply(promptCheckHere(args)),
   );
 
   server.registerTool(

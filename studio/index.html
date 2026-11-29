@@ -628,7 +628,7 @@ $("#castCreate").onclick = async () => {
 /* ---------- scene cards (frames + shots) ---------- */
 function sceneCards(group) {
   const video = group === "shots", list = S[group].scenes;
-  const cats = { camera: "Camera", product: "Product", transition: "Transitions (need first + last frame)", image: "Image commands" };
+  const cats = { camera: "Camera", product: "Product", transition: "Transitions (need first + last frame)", effect: "Effects", image: "Image commands" };
   return list.map((sc, i) => {
     const t = TECH.find((x) => x.id === sc.technique);
     return `<div class="card scene" data-group="${group}" data-i="${i}"><div class="no">${String(i + 1).padStart(2, "0")}</div>

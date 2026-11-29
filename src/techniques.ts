@@ -1,6 +1,6 @@
 export interface Technique {
   id: string;
-  category: "camera" | "product" | "transition" | "image";
+  category: "camera" | "product" | "transition" | "effect" | "image";
   name: string;
   needs?: string;
   phrase: string;
@@ -23,6 +23,12 @@ export const TECHNIQUES: Technique[] = [
   { id: "crane-up", category: "camera", name: "Crane up", phrase: "The camera cranes smoothly upward from eye level to a high angle, opening the scene from above." },
   { id: "top-down", category: "camera", name: "Top-down", phrase: "Strict top-down overhead shot, camera pointing straight down, perfectly perpendicular to the surface." },
   { id: "zoom-out-to-space", category: "camera", name: "Zoom out to space", phrase: "One continuous pull-back that starts on the subject and rises through the clouds until the whole Earth is visible from space." },
+  { id: "push-in", category: "camera", name: "Slow push-in", phrase: "The camera pushes in slowly and steadily toward the subject for the whole shot, ending on a close-up; no other camera movement." },
+  { id: "tilt-reveal", category: "camera", name: "Close-up, tilt and reveal", phrase: "The shot opens on a tight close-up of one detail low in the frame, tilts up at a constant slow speed to reveal the subject, then widens smoothly to a medium-full shot, all in one move." },
+  { id: "over-shoulder", category: "camera", name: "Over the shoulder", phrase: "Over-the-shoulder shot from just behind the subject's shoulder at eye level, natural 50 mm perspective; the near shoulder softly frames one edge but never blocks the action." },
+  { id: "smartphone", category: "camera", name: "Phone footage look", phrase: "Shot on a smartphone: natural phone-camera colour and sharpening, small natural hand movement, and a natural smartphone zoom only at the key moment." },
+  { id: "webcam", category: "camera", name: "Webcam / video call", phrase: "Webcam style: a fixed, slightly wide, front-facing camera at screen height, flat indoor light, the look of a video call." },
+  { id: "film-camera", category: "camera", name: "Film camera texture", phrase: "Shot on a film camera: fine grain, soft halation around highlights, gentle gate weave, natural colour." },
   // product
   { id: "hero-rotation", category: "product", name: "Hero rotation", needs: "one product photo as reference_images", phrase: "The exact product from the reference image rotates slowly on a dark studio pedestal, rim light tracing its edges, shape and label unchanged." },
   { id: "levitation", category: "product", name: "Levitation", needs: "one product photo as reference_images", phrase: "The exact product from the reference image floats in mid-air and turns slowly, soft shadow beneath it, premium studio look." },
@@ -41,6 +47,11 @@ export const TECHNIQUES: Technique[] = [
   { id: "logo-resolve", category: "transition", name: "Logo resolve", needs: "logo image as last_frame", phrase: "The elements of the scene break apart, swirl together and assemble into the logo shown in the final frame." },
   { id: "particle-dissolve", category: "transition", name: "Particle dissolve", needs: "first_frame and last_frame", phrase: "The subject disintegrates into fine particles that drift and reassemble into the subject of the final frame." },
   { id: "axis-flip", category: "transition", name: "Axis flip", needs: "first_frame and last_frame", phrase: "The camera rolls a full turn around its lens axis and settles on the final frame as the new scene." },
+  // effects (Omni follows a trigger and a single, clearly bounded change best)
+  { id: "trigger-transform", category: "effect", name: "Transform on a trigger", needs: "say the trigger and the change in the prompt, e.g. 'when her hand touches the mirror, the mirror ripples like liquid'", phrase: "The change happens at one clear trigger moment: before it nothing changes, from that moment the new look holds for the rest of the shot, and everything not named stays exactly as it was." },
+  { id: "sketch-to-footage", category: "effect", name: "Sketch to footage", needs: "the drawing as reference_images", phrase: "Turn the drawing into realistic footage, using it only as a guide for shapes, layout and movement; the drawing itself never appears in the video." },
+  { id: "selective-style", category: "effect", name: "Restyle the world, not the subject", needs: "say the new style of the surroundings in the prompt", phrase: "Only the surroundings take the new style; the main subject stays photorealistic and unchanged, and the restyled surroundings never draw over the subject or change its outline." },
+  { id: "dive-into-picture", category: "effect", name: "Dive into a picture", needs: "a poster, painting or illustration as first_frame", phrase: "Starting exactly on the first frame, the camera pushes forward into the picture in one continuous move; the flat image gains depth as the camera passes into it and becomes a real three-dimensional place, keeping its colours. No tunnel warp, no dissolve." },
   // image commands (type: image, photo as reference_images)
   { id: "img-hero-shot", category: "image", name: "Product hero shot", needs: "product photo as reference_images", phrase: "Turn this product photo into a premium studio hero shot on a dark pedestal with controlled rim lighting; keep the product identical." },
   { id: "img-white-bg", category: "image", name: "White background", needs: "product photo as reference_images", phrase: "Place the same product on a pure white seamless background with a soft natural shadow, marketplace listing style; keep the product identical." },

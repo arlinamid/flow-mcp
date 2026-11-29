@@ -883,3 +883,24 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
   margins (flow_captions `platform`), measured clear of TikTok's right 14%/bottom 25%; full-range (yuvj420p) sources
   are converted to tv range; grade anchors levels at the midpoint; beat onsets corrected for the 81 ms window latency.
 - NOT done yet: MCP-level task tests of the studio tools, skills/README update for them, scripts/install-ffmpeg.* not run.
+
+## Omni prompting from published guides + flow_prompt_check (2026-11-29, the user sent three guides)
+
+- Sources: Google DeepMind's Gemini Omni prompt guide (via novoads/agent-skills shared/skills/gemini-omni-flash/prompting/
+  guide.md), Morphic's Gemini Omni Flash 1.1 how-to, flaqai/awesome-gemini-omni-flash prompts/advanced-editing-camera.md.
+  Third-party, NOT yet measured in Flow; where a Flow measurement disagrees, the measurement wins.
+- src/promptcraft.ts now owns prompt assembly (composePrompt, moved out of core.generate). New clauses on VIDEO prompts:
+  "ONE CONTINUOUS SHOT" (Omni builds a multi-shot mini-story by default; scene `cuts: true` turns it off) and, when the
+  prompt quotes speech, "only the quoted words are spoken, each line once, nothing before or after" (stray syllables and
+  repeated lines seen on matcha v3). flow_edit prompts get "Change only that. Keep everything else exactly the same..."
+  unless they already say so (composeEditPrompt) and an `advice` note on compound edits.
+- adviseScene (free lint): spoken words vs clip length at 2.8 words/s after the first second (4 s=8, 6=14, 8=19, 10=25,
+  12=30, 15=39; novoads' measurement), no sound named (Omni adds generic music), 4+ moving people, a device named to rule
+  it out, clear straw, product flipped, turn while tracking, references skipped by frames / with no stated job, a cut in a
+  one-shot clip, non-Latin on-screen text. Served as flow_prompt_check (read-only, runs in the caller like narrate),
+  returned as `advice` by flow_generate, and the first notes are in the credit approval prompt.
+- 10 new techniques (49): push-in, tilt-reveal, over-shoulder, smartphone, webcam, film-camera; new category `effect`:
+  trigger-transform, sketch-to-footage, selective-style, dive-into-picture. Studio's technique menu has an Effects group.
+- Verified (scratchpad promptcheck.mjs): module checks, MCP list/call (31 tools), techniques by category, skill text
+  served, LocalCore.generate with a stubbed queue (same prompt, advice returned). The new clauses have NOT been tried on a
+  paid clip yet: watch the first Omni clips for any change in behaviour.

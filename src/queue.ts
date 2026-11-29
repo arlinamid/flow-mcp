@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto";
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
+export type VideoUse = "motion" | "camera" | "edit" | "likeness" | "style";
+export interface ReferenceVideo {
+  video: string;
+  from?: number;
+  to?: number;
+  use?: VideoUse;
+}
+
 export interface SceneParams {
   prompt: string;
   type: "video" | "image";
@@ -15,6 +23,9 @@ export interface SceneParams {
   first_frame_at?: number;
   last_frame?: string;
   reference_images?: string[];
+  // Videos attached as ingredients (Omni only): imitated (motion, camera) or edited. from/to trim the part used, in
+  // seconds; the trimmed part also sets the clip's length ("Length based on ingredient").
+  reference_videos?: ReferenceVideo[];
   chain_from?: string;
   reference_from?: string;
   edit_asset?: string;

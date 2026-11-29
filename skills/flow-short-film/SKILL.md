@@ -20,7 +20,9 @@ Follow [references/PROMPTS.md](references/PROMPTS.md). The essentials:
 - Repeat the full character description in every clip; Flow has no memory between clips.
 - Spoken lines go inside a second-by-second timeline at the moment they are said.
 - Never name an object you do not want in the picture, even to rule it out.
+- Describe setting, characters and light in full, and the camera in cinematographer's terms (shot size, lens, height, one move with speed and end frame).
 - Say what we hear (or "no music"), quote only spoken words, and size each clip to its line (about 2.8 words a second after the first).
+- To redo part of a clip, or copy a clip's motion or camera move, attach it as a `reference_videos` entry with `from`/`to` and a `use`.
 - Run `flow_prompt_check` on the scenes and fix its advice before spending.
 
 ## 4. Generate (credits)

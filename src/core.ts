@@ -28,7 +28,7 @@ export const projectDir = (project: string) => {
 };
 
 const sceneSchema = z.object({
-  prompt: z.string().min(1).describe("Full English prompt for one clip: action, shot and camera move, location, style, light, sound."),
+  prompt: z.string().min(1).describe("Full English prompt for one clip: action, shot and camera move, location, style, light, sound. Describe setting and characters in full and the camera in cinematographer's terms (shot size, lens, height and angle, one move with its speed and end frame): detail buys control."),
   type: z.enum(["video", "image"]).default("video"),
   model: z
     .string()
@@ -58,6 +58,23 @@ const sceneSchema = z.object({
     .optional()
     .describe(
       "Reference media: absolute image paths, or 'asset:<title>' for media or characters already in the Flow project. Flow's COMPOSER takes references OR first/last frames on a video scene, never both, so with frames set these are skipped and the job says so. Flow itself can do both via agent mode (save the last frame, Animate it, then add the character).",
+    ),
+  reference_videos: z
+    .array(
+      z.object({
+        video: z.string().min(1).describe("Absolute path of a video file, or 'asset:<title>' for a video already in the Flow project (see flow_assets)."),
+        from: z.number().min(0).optional().describe("Use the video from this second (Flow's trim start). Default: its start."),
+        to: z.number().positive().optional().describe("Use the video up to this second (Flow's trim end). Default: its end."),
+        use: z
+          .enum(["edit", "motion", "camera", "likeness", "style"])
+          .optional()
+          .describe("What the video is for, said to the model in words: edit = change this part of the video and keep everything else; motion = copy how the people move; camera = copy the camera move; likeness = the person or object to keep; style = only its look."),
+      }),
+    )
+    .max(3)
+    .optional()
+    .describe(
+      "Video only, Omni models: up to 3 videos attached as ingredients, to be EDITED (a trimmed part of a clip, e.g. from 2 to 6 s) or IMITATED (motion, camera move, likeness, style). Flow then sets the clip's length itself (it ignores `duration`) and quotes it counted up to the trim END, not the trimmed span: 3-7 s of a clip was quoted as 7 s (720p: 3 credits a second up to 10 s). The quote is read after attaching and checked against max_credits. A LOCAL video used from a later second is cut out with ffmpeg before upload, so only the part is priced; a project (asset:) video is priced up to its trim end. Cannot be combined with first/last frames. Uploading a new video needs the user to have answered Flow's 'Rights to use this video' prompt once themselves; an 'asset:' video needs nothing.",
     ),
   download_quality: z.enum(["original", "upscaled"]).optional().describe("'upscaled' fetches 1080p video / 2K image (free, slower). Default original."),
   retries: z.number().int().min(0).max(3).default(1).describe("Automatic retries when Flow itself reports the generation failed."),
@@ -607,6 +624,13 @@ export class LocalCore implements Core {
     if (noPrev >= 0) throw new Error("Scene 1 has no previous scene to reference.");
     const unknown = scenes.find((s) => s.technique && !techniqueById(s.technique));
     if (unknown) throw new Error(`Unknown technique "${unknown.technique}". Call flow_techniques for valid ids.`);
+    for (const [i, sc] of scenes.entries()) {
+      if (!sc.reference_videos?.length) continue;
+      if (sc.type === "image") throw new Error(`Scene ${i + 1}: reference_videos are for video scenes only.`);
+      if (sc.first_frame || sc.last_frame || sc.chain_previous) throw new Error(`Scene ${i + 1}: a video reference cannot go with first/last frames or chain_previous (Flow's Ingredients and Frames modes exclude each other). Nothing was queued.`);
+      const bad = sc.reference_videos.find((v) => v.to !== undefined && v.to <= (v.from ?? 0));
+      if (bad) throw new Error(`Scene ${i + 1}: a video's \`to\` (${bad.to}) must come after its \`from\` (${bad.from ?? 0}). Nothing was queued.`);
+    }
 
     const output_dir = projectDir(project);
     // Continue numbering after whatever is already on disk or queued, so reruns never overwrite earlier scenes.

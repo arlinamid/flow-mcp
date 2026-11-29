@@ -5,6 +5,7 @@ import type { Locator, Page } from "playwright-core";
 import { HOME_DIR, getFlowPage, inEnglish } from "./chrome.js";
 import type { Job } from "./queue.js";
 import { extractZip } from "./platform.js";
+import { cutVideoPart } from "./chain.js";
 
 export interface FlowState {
   url: string;
@@ -470,7 +471,8 @@ async function applySettings(page: Page, job: Job): Promise<number> {
   const model = s.type === "image" && LEGACY_IMAGE_MODEL.test(s.model ?? "") ? LATEST_IMAGE_MODEL : s.model;
   if (model) await pickModel(page, model);
   if (s.type === "video" && s.resolution) await pickRadio(page, new RegExp(`^${s.resolution}`));
-  if (s.type === "video" && s.duration) await pickDuration(page, s.duration);
+  // A video ingredient sets the length itself (the slider disappears), so a duration is not picked then.
+  if (s.type === "video" && s.duration && !s.reference_videos?.length) await pickDuration(page, s.duration);
   await pickRadio(page, `x${s.variants ?? 1}`);
   await pause(page, 600);
   // The quote is "<N> credits". Low balances add an "Add AI credits" banner link that the old /credits?$/ also matched.
@@ -486,7 +488,13 @@ const ASSET_PREFIX = "asset:";
 // Waits for THIS upload by its own name until Flow has finished processing it (its picture carries a media id), so
 // a half-processed upload can never be taken for the next generation's result.
 async function waitForUpload(page: Page, name: string, timeoutMs: number): Promise<void> {
-  const tile = page.locator(`flow-grid-tile-container[aria-label="${name.replace(/"/g, '\\"')}"]:has([data-media-id])`);
+  // Images get a data-media-id once processed. A video tile never has one (only a thumbnail), so for a video the
+  // finished state is its thumbnail with no "NN%" left on the tile. NOT seen live for an uploaded video yet: the
+  // first video upload stopped at Flow's rights dialog (2026-11-29), which is the user's to answer.
+  const sel = name.replace(/"/g, '\\"');
+  const tile = /\.(mp4|mov|webm|m4v)$/i.test(name)
+    ? page.locator(`flow-grid-tile-container[aria-label="${sel}"]:has(flow-video-tile img)`).filter({ hasNotText: /\d+%/ })
+    : page.locator(`flow-grid-tile-container[aria-label="${sel}"]:has([data-media-id])`);
   await tile
     .first()
     .waitFor({ state: "attached", timeout: timeoutMs })
@@ -509,8 +517,23 @@ async function uploadAsset(page: Page, job: Job, file: string, label: string): P
   const chooser = page.waitForEvent("filechooser", { timeout: 10_000 });
   await page.getByRole("menuitem", { name: "Upload", exact: true }).click();
   await (await chooser).setFiles(staged);
+  await answerRightsDialog(page, name);
   await waitForUpload(page, name, 90_000);
   return name;
+}
+
+// Uploading a VIDEO opens "Rights to use this video" (Cancel / I agree / I agree, do not show again), mapped
+// 2026-11-29. Saying the user holds the rights is the user's statement to make, never ours: cancel, and tell them how
+// to answer it once themselves.
+async function answerRightsDialog(page: Page, name: string): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: "Rights to use this video" });
+  if (!(await dialog.waitFor({ state: "visible", timeout: 4000 }).then(() => true, () => false))) return;
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click().catch(() => undefined);
+  throw new Error(
+    `Flow asks you to confirm you have the rights to the video you upload ("${name}"), and only you can answer that. ` +
+      `Upload any video once yourself in Flow (+ -> Upload) and choose "I agree, do not show again", then run this again. ` +
+      `Or pass a video that is already in the project as "asset:<title>". Nothing was uploaded or spent.`,
+  );
 }
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -563,6 +586,144 @@ export async function attachAsset(page: Page, opener: Locator, assetName: string
   if (await add.waitFor({ state: "visible", timeout: 1500 }).then(() => true, () => false)) await add.click().catch(() => {});
   await list.waitFor({ state: "hidden", timeout: 10_000 });
   await pause(page, 500);
+}
+
+// The picker shows the selected video's trim as two clock readings, "mm:ss:ff" (24 frames a second): start, end.
+const clockSeconds = (t: string) => {
+  const [m, sec, f] = t.split(":").map(Number);
+  return m * 60 + sec + f / 24;
+};
+
+// Trim handles (mapped 2026-11-29) are div[role=slider] "Trim start" / "Trim end" with aria-valuenow in seconds, but
+// those numbers lag and get mixed up while dragging; the clock readings are what Flow uses. Arrow keys do NOT move
+// them (they moved the picker's tabs), so they are dragged with the mouse and the clock is checked after each drag.
+async function setTrim(page: Page, from: number | undefined, to: number | undefined): Promise<{ from: number; to: number }> {
+  const scope = page.locator(".cdk-overlay-container");
+  const startH = scope.getByRole("slider", { name: "Trim start" });
+  const endH = scope.getByRole("slider", { name: "Trim end" });
+  await endH.waitFor({ state: "visible", timeout: 10_000 });
+  const clocks = async () => (await scope.getByText(/^\d\d:\d\d:\d\d$/).allInnerTexts()).map(clockSeconds);
+  const length = Number(await endH.getAttribute("aria-valuemax")) || (await clocks())[1];
+  const a = Math.max(0, Math.min(from ?? 0, length));
+  const b = Math.max(a, Math.min(to ?? length, length));
+  const s0 = await startH.boundingBox();
+  const e0 = await endH.boundingBox();
+  if (!s0 || !e0) throw new Error("Flow's trim handles are not on screen.");
+  const pps = (e0.x - s0.x) / length;
+  const drag = async (h: Locator, dx: number) => {
+    const box = await h.boundingBox();
+    if (!box || Math.abs(dx) < 0.5) return;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + dx, y, { steps: 12 });
+    await page.mouse.up();
+    await pause(page, 500);
+  };
+  for (let i = 0; i < 3; i++) {
+    const [now] = await clocks();
+    if (Math.abs(now - a) <= 0.1) break;
+    await drag(startH, (a - now) * pps);
+  }
+  for (let i = 0; i < 3; i++) {
+    const [, now] = await clocks();
+    if (Math.abs(now - b) <= 0.1) break;
+    await drag(endH, (b - now) * pps);
+  }
+  const [gotA, gotB] = await clocks();
+  if (Math.abs(gotA - a) > 0.25 || Math.abs(gotB - b) > 0.25) {
+    throw new Error(`Flow's trim landed on ${gotA.toFixed(2)}-${gotB.toFixed(2)} s instead of ${a.toFixed(2)}-${b.toFixed(2)} s. Nothing was generated.`);
+  }
+  return { from: gotA, to: gotB };
+}
+
+// A video ingredient: Videos tab -> the video (its preview shows Play, the trim handles and the clock) -> trim ->
+// Add to prompt. Clicking an option that is ALREADY previewed attaches it at once, untrimmed, so only an option that
+// is not previewed yet is clicked.
+export async function attachVideo(page: Page, assetName: string, from?: number, to?: number): Promise<{ from: number; to: number }> {
+  const opener = page.getByRole("button", { name: "Add ingredients to the prompt box" });
+  const list = page.getByRole("listbox", { name: "Asset list" });
+  const videos = page.getByRole("tab", { name: "Videos", exact: true });
+  let opened = false;
+  for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+    if (attempt) {
+      await page.keyboard.press("Escape");
+      await pause(page, 800);
+    }
+    await opener.click();
+    opened = await videos.waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false);
+  }
+  if (!opened) throw new Error(`Flow's media picker did not open (three tries) while attaching the video "${assetName}". Nothing was generated.`);
+  await videos.click();
+  await pause(page, 1200);
+  // Flow's asset search is not dependable (it answered "No assets found." for a title it had found a minute earlier)
+  // and it keeps its text between openings, so: empty it, look in the list itself (scrolling it), and only then search.
+  const search = page.getByRole("textbox", { name: "Search assets" });
+  const searchable = await search.isVisible().catch(() => false);
+  if (searchable && (await search.inputValue().catch(() => ""))) {
+    await search.fill("");
+    await pause(page, 1200);
+  }
+  const option = optionByName(list, assetName);
+  const found = async () => (await option.count()) > 0;
+  await list.waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
+  for (let i = 0; i < 12 && !(await found()); i++) {
+    await list.evaluate((el) => el.scrollBy(0, el.clientHeight)).catch(() => undefined);
+    await pause(page, 600);
+  }
+  if (!(await found()) && searchable) {
+    await search.fill(assetName);
+    await pause(page, 1500);
+  }
+  await option.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
+  await option.waitFor({ state: "visible", timeout: 10_000 }).catch(() => {
+    throw new Error(`No video named "${assetName}" in this Flow project (Videos tab). Nothing was generated.`);
+  });
+  // The previewed option is marked by the class asset-item-active (aria-selected stays "false"); the tab previews its
+  // first video and a search previews its only match, so both are already active.
+  const dbg = (m: string) => process.env.FLOW_MCP_DEBUG && console.error(`[attachVideo] ${m}`);
+  dbg(`option class "${await option.getAttribute("class")}", options ${await list.getByRole("option").count()}`);
+  if (!/\basset-item-active\b/.test((await option.getAttribute("class")) ?? "")) {
+    dbg("clicking option");
+    await option.click();
+    await pause(page, 2000);
+  }
+  let span = { from: 0, to: 0 };
+  dbg(`list visible ${await list.isVisible().catch(() => false)}`);
+  if (await list.isVisible().catch(() => false)) {
+    span = await setTrim(page, from, to);
+    await page.getByRole("button", { name: "Add to prompt", exact: true }).click();
+  }
+  await list.waitFor({ state: "hidden", timeout: 10_000 });
+  await pause(page, 500);
+  return span;
+}
+
+// "Clear prompt" empties the text but did not reliably take ingredient chips away (one stayed, 2026-11-29). A chip
+// shows a cancel icon on a real pointer hover, and a click then removes it.
+export async function removeIngredientChips(page: Page): Promise<void> {
+  const chips = page.locator("flow-base-prompt-box button.chip-container");
+  for (let i = 0; i < 8 && (await chips.count()); i++) {
+    const box = await chips.first().boundingBox();
+    if (!box) break;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await pause(page, 500);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await pause(page, 700);
+  }
+}
+
+// After a video ingredient is attached Flow drops the Length slider ("Length based on ingredient · 7s") and quotes for
+// the trimmed length, so the quote taken before attaching was for the wrong clip.
+export async function quoteNow(page: Page): Promise<{ credits: number; seconds?: number }> {
+  await openSettings(page);
+  const costText = await page.getByRole("link", { name: /^\d[\d,]*\s+credits?$/ }).first().innerText();
+  const lengthText = await page.getByText(/Length based on ingredient/).first().innerText().catch(() => "");
+  await closeSettings(page);
+  const credits = Number(costText.match(/\d+/)?.[0] ?? NaN);
+  if (Number.isNaN(credits)) throw new Error(`Could not read the credit cost from Flow ("${costText}").`);
+  const seconds = Number(lengthText.match(/(\d+)\s*s\b/)?.[1] ?? NaN);
+  return { credits, ...(Number.isNaN(seconds) ? {} : { seconds }) };
 }
 
 async function typePrompt(page: Page, prompt: string): Promise<void> {
@@ -1235,9 +1396,12 @@ export async function runGeneration(job: Job): Promise<string[]> {
   if ((await agentIsOn(page)) === true) await setAgentMode(page, false);
   const clear = page.getByRole("button", { name: "Clear prompt" });
   if (await clear.isVisible().catch(() => false)) await clear.click();
+  await removeIngredientChips(page);
 
+  const videoRefs = s.type === "video" ? (s.reference_videos ?? []) : [];
   job.credits = await applySettings(page, job);
-  if (job.credits > s.max_credits) {
+  // With video ingredients the real quote only exists once they are attached (they set the length); checked below.
+  if (!videoRefs.length && job.credits > s.max_credits) {
     throw new Error(
       `Flow quotes ${job.credits} credits for this scene, above max_credits=${s.max_credits}. Nothing was generated. Raise max_credits or pick a cheaper model/duration/variants.`,
     );
@@ -1262,10 +1426,39 @@ export async function runGeneration(job: Job): Promise<string[]> {
     const name = await uploadAsset(page, job, ref, `ref${i + 1}`);
     await attachAsset(page, page.getByRole("button", { name: "Add ingredients to the prompt box" }), name);
   }
-  const wanted = (s.reference_images ?? []).length;
-  if (wanted) {
-    const attached = await page.getByRole("button", { name: "Ingredient" }).count();
-    if (attached < wanted) throw new Error(`Only ${attached} of ${wanted} reference image(s) attached in Flow; nothing was generated.`);
+  if (framesMode && videoRefs.length) {
+    throw new Error("A video reference needs Flow's Ingredients mode, which first/last frames switch off. Drop the frames or the video. Nothing was generated.");
+  }
+  try {
+    for (const [i, ref] of videoRefs.entries()) {
+      // A local file used from a later second is cut first, so Flow prices the part, not everything up to its end.
+      const cut = !ref.video.startsWith(ASSET_PREFIX) && (ref.from ?? 0) >= 0.5;
+      const file = cut ? await cutVideoPart(ref.video, ref.from!, ref.to) : ref.video;
+      const name = await uploadAsset(page, job, file, `vref${i + 1}`);
+      const span = await attachVideo(page, name, cut ? undefined : ref.from, cut ? undefined : ref.to);
+      const used = cut ? `${ref.from}-${ref.to ?? "end"} s, cut locally before upload` : `${span.from.toFixed(2)}-${span.to.toFixed(2)} s`;
+      job.note = [job.note, `video ${i + 1} (${name}) used ${used}`].filter(Boolean).join(" · ");
+    }
+    const wanted = (s.reference_images ?? []).length + videoRefs.length;
+    if (wanted) {
+      const attached = await page.locator("flow-base-prompt-box button.chip-container").count();
+      if (attached < wanted) throw new Error(`Only ${attached} of ${wanted} reference(s) attached in Flow; nothing was generated.`);
+    }
+    if (videoRefs.length) {
+      const quote = await quoteNow(page);
+      job.credits = quote.credits;
+      if (quote.seconds) job.note = [job.note, `clip length ${quote.seconds} s, set by the video`].join(" · ");
+      if (job.credits > s.max_credits) {
+        throw new Error(
+          `Flow quotes ${job.credits} credits for this scene${quote.seconds ? ` (${quote.seconds} s, the length of the trimmed video)` : ""}, above max_credits=${s.max_credits}. Nothing was generated. Trim the video shorter, use 360p, or raise max_credits.`,
+        );
+      }
+    }
+  } catch (err) {
+    // Never leave chips behind for the next job to pick up.
+    await page.keyboard.press("Escape").catch(() => undefined);
+    await removeIngredientChips(page).catch(() => undefined);
+    throw err;
   }
 
   await typePrompt(page, s.prompt);

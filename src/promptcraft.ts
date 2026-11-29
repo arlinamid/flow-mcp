@@ -23,7 +23,43 @@ export interface SceneText {
   first_frame?: string;
   last_frame?: string;
   chain_previous?: boolean;
+  reference_videos?: { video: string; from?: number; to?: number; use?: "edit" | "motion" | "camera" | "likeness" | "style" }[];
 }
+
+const ORDINAL = ["first", "second", "third"];
+// Omni reads a video ingredient as whatever it guesses unless told; each `use` becomes one explicit sentence. The
+// guides agree: one job per reference, named, and say what NOT to take from it.
+function videoRoles(videos: NonNullable<SceneText["reference_videos"]>): string {
+  const name = (i: number) => (videos.length === 1 ? "the attached video" : `the ${ORDINAL[i]} attached video`);
+  return videos
+    .map((v, i) => {
+      const n = name(i);
+      switch (v.use) {
+        case "edit":
+          return ` EDIT ${n.toUpperCase()}: keep its people, faces, clothes, movements, timing, camera move, framing, setting, light and sound exactly as they are; change only what this prompt asks for.`;
+        case "motion":
+          return ` Copy the body movement, poses and timing of the people in ${n} exactly, performed by this scene's own characters in this scene's own setting; take nothing else from it.`;
+        case "camera":
+          return ` Copy the camera movement of ${n} exactly - its path, direction, speed, framing changes and timing - while filming this scene's own subject and setting; take nothing else from it.`;
+        case "likeness":
+          return ` The person or object in ${n} is the reference for appearance only: same face, build, clothes and details; stage everything else as this prompt describes.`;
+        case "style":
+          return ` Take only the visual style of ${n} (colour, texture, rendering, light mood), not its content, people or motion.`;
+        default:
+          return "";
+      }
+    })
+    .join("");
+}
+
+/** The trimmed span of each video, when it can be known without opening the file. */
+export function videoSpan(v: { from?: number; to?: number }): number | undefined {
+  return v.to !== undefined ? v.to - (v.from ?? 0) : undefined;
+}
+
+/** The length Flow quotes for a trimmed video: whole seconds up to the trim END, not the span. Measured 2026-11-29:
+ * 3.00-7.00 s quoted 7 s, 1.04-4.54 s quoted 4 s, 3.96-6.00 s quoted 6 s, 0.08-3.97 s quoted 3 s. */
+export const quotedSeconds = (v: { to?: number }) => (v.to !== undefined ? Math.floor(v.to + 0.05) : undefined);
 
 /** Speech a clip can hold: about 2.8 words a second after the first second (Omni, measured by novoads on 2026-11-08). */
 export const WORDS_PER_SECOND = 2.8;
@@ -45,6 +81,9 @@ export const spokenWords = (prompt: string) => quotedLines(prompt).reduce((n, l)
 
 /** How long the clip will run, when it can be known before Flow quotes it. */
 export function clipSeconds(scene: SceneText): number | undefined {
+  // A video ingredient sets the length (Flow shows "Length based on ingredient"), counted to the trim end.
+  const ends = (scene.reference_videos ?? []).map((v) => (!v.video.startsWith("asset:") && (v.from ?? 0) >= 0.5 ? (v.to !== undefined ? Math.floor(v.to - (v.from ?? 0) + 0.05) : undefined) : quotedSeconds(v)));
+  if (ends.length) return ends.every((x) => x !== undefined) ? Math.max(3, ...(ends as number[])) : undefined;
   if (scene.duration) return scene.duration;
   if (/veo/i.test(scene.model ?? "")) return 8;
   return undefined;
@@ -86,10 +125,11 @@ export function composePrompt(scene: SceneText): string {
     video && !scene.on_screen_text && quotedLines(scene.prompt).length
       ? " Only the quoted words are spoken, each line once, in order: nothing is said before the first line or after the last."
       : "";
+  const roles = video ? videoRoles(scene.reference_videos ?? []) : "";
   const inherit = scene.reference_previous
     ? " Match the previous image exactly for the subject's appearance, colour palette, lighting and rendering style; this is the same scene a moment later."
     : "";
-  return `${textFirst}${scene.prompt.trim().replace(/\.?$/, ".")}${phrase ? ` ${phrase}` : ""}${lock}${inherit}${oneShot}${speech}${textLast}`;
+  return `${textFirst}${scene.prompt.trim().replace(/\.?$/, ".")}${phrase ? ` ${phrase}` : ""}${roles}${lock}${inherit}${oneShot}${speech}${textLast}`;
 }
 
 const SOUND = /\b(sound|sounds|audio|music|musical|song|beat|silence|silent|quiet|ambien(?:ce|t)|room tone|noise|hum|says?|said|speaks?|saying|whispers?|shouts?|voice|voiceover|narrat|dialogue|foley|footsteps|wind|rain|birds?|traffic|crowd noise|hear|heard)\b/i;
@@ -114,7 +154,27 @@ export function adviseScene(scene: SceneText): string[] {
   } else if (!scene.on_screen_text && words && !seconds) {
     out.push(`About ${words} spoken words but no duration: set duration ${secondsFor(words)} (or more) so the line fits.`);
   }
-  if (!SOUND.test(p)) {
+  const vids = scene.reference_videos ?? [];
+  const editing = vids.some((v) => v.use === "edit");
+  if (vids.length) {
+    if (scene.first_frame || scene.last_frame || scene.chain_previous) out.push("A video reference needs Flow's Ingredients mode, which first/last frames switch off: the job will refuse. Drop the frames or the video.");
+    if (/veo|nano/i.test(scene.model ?? "")) out.push(`Only the Omni models take a video ingredient; "${scene.model}" does not. Leave model unset or pick Omni 1.2 Flash.`);
+    if (scene.duration) out.push("duration is ignored with a video reference: the trimmed part of the video sets the clip's length. Use from/to instead.");
+    for (const [i, v] of vids.entries()) {
+      const span = videoSpan(v);
+      if (v.to !== undefined && v.from !== undefined && v.to <= v.from) out.push(`Video ${i + 1}: to (${v.to}) must come after from (${v.from}).`);
+      const billed = quotedSeconds(v);
+      const local = !v.video.startsWith("asset:");
+      if (!local && billed !== undefined && span !== undefined && billed - span >= 1.5) {
+        out.push(`Video ${i + 1}: Flow quotes by the trim END, so ${v.from}-${v.to} s of a project video is priced as ${billed} s, not ${span.toFixed(1)} s. Pass the video as a local file instead (flow_download it first): flow-mcp then cuts the part out before uploading and only the part is priced.`);
+      }
+      if (billed !== undefined && billed > 10) out.push(`Video ${i + 1} ends at ${v.to} s: past 10 s every second costs double, and the longest clip is 15 s.`);
+      if (!v.use && !/\bvideo\b/i.test(p)) out.push(`Video ${i + 1} has no \`use\` and the prompt never says what it is for (edit it, or copy its motion, camera, likeness or style). Omni then guesses.`);
+      if (v.use === "likeness" && span !== undefined && span > 3) out.push(`Video ${i + 1} is a likeness reference: a short span (3 s or less) of the person clearly in view works best.`);
+    }
+    if (editing && p.split(/\s+/).length > 70) out.push("An edit prompt that re-describes the whole scene gets it redrawn. Say only what changes; flow-mcp already tells it to keep everything else.");
+  }
+  if (!editing && !SOUND.test(p)) {
     out.push("Nothing says what we hear. Omni fills silence with generic background music: name the sound (ambience, effects, music) or write 'no music, only natural sound'.");
   }
   if (scene.on_screen_text) {

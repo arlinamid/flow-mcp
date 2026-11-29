@@ -42,3 +42,21 @@ export async function extractFrameAt(video: string, seconds: number): Promise<st
   }
   return out;
 }
+
+// Cuts the part of a clip that a video ingredient should use into its own file. Flow quotes a trimmed video
+// ingredient by its trim END (3-7 s of a clip was priced as 7 s, 2026-11-29), so uploading only the part makes the
+// price follow the part. Re-encoded, so the cut lands on the exact second rather than on a keyframe.
+export async function cutVideoPart(video: string, from: number, to?: number): Promise<string> {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, basename } = await import("node:path");
+  const out = join(mkdtempSync(join(tmpdir(), "flow-mcp-part-")), `${basename(video).replace(/\.\w+$/, "")}-${from.toFixed(2)}-${to === undefined ? "end" : to.toFixed(2)}.mp4`);
+  const span = to === undefined ? [] : ["-t", (to - from).toFixed(3)];
+  try {
+    await run(FFMPEG, ["-y", "-ss", from.toFixed(3), "-i", video, ...span, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out]);
+  } catch (err) {
+    const reason = (err as NodeJS.ErrnoException).code === "ENOENT" ? `ffmpeg is not installed (${FFMPEG_HINT})` : String(err);
+    throw new Error(`Cutting ${from}-${to ?? "end"} s out of "${basename(video)}" needs ffmpeg: ${reason}`);
+  }
+  return out;
+}

@@ -904,3 +904,37 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
 - Verified (scratchpad promptcheck.mjs): module checks, MCP list/call (31 tools), techniques by category, skill text
   served, LocalCore.generate with a stubbed queue (same prompt, advice returned). The new clauses have NOT been tried on a
   paid clip yet: watch the first Omni clips for any change in behaviour.
+
+## Videos as ingredients + detail rule (2026-11-29, the user's call: detailed prompts, videos to imitate or edit)
+
+- MAPPED LIVE (scratch project "Nov 29 - 06:18", nothing generated): Video + Ingredients composer -> `Add ingredients to
+  the prompt box` -> picker (combobox "Select project" = other projects' assets too, tabs All/Images/Videos/Voices/
+  Characters/Uploads, "Search assets", listbox "Asset list"). Videos tab: the selected video previews with clock texts
+  "mm:ss:ff" (24 fps; [trim start, trim end]), Play, Unmute, div[role=slider] "Trim start"/"Trim end" (aria-valuenow in
+  seconds, but it lags and mixes up while dragging: trust the clocks), `Add to prompt`. The PREVIEWED option has class
+  `asset-item-active` (aria-selected stays "false"); the tab previews its first video and a search its only match, and
+  clicking an already-previewed option ATTACHES it at once, untrimmed. Arrow keys do not move the handles (they moved
+  the picker's tabs): drag with the mouse, check the clocks. Search is unreliable ("No assets found." for a title found a
+  minute before) and keeps its text between openings. An attached asset disappears from the picker's list.
+- With a video chip attached: the Length slider goes, "Length based on ingredient · Ns" appears, only Omni models are
+  offered, and the quote follows. FLOW COUNTS TO THE TRIM END, NOT THE SPAN: 3.00-7.00 -> 7 s (21 credits), 1.04-4.54 ->
+  4 s, 3.96-6.00 -> 6 s, 0.08-3.97 -> 3 s. Whether the finished clip also runs to the trim end is NOT known (no paid run).
+  So a LOCAL video with from >= 0.5 is cut with ffmpeg (chain.ts cutVideoPart, re-encoded) before upload and attached
+  untrimmed; an asset: video is trimmed in the picker and priced to its end (advice says so).
+- Chips: `Clear prompt` did not reliably remove them; hovering a chip shows a "cancel" icon and a click removes it
+  (removeIngredientChips, now run at the start of every runGeneration and on any failure after attaching).
+- Uploading a VIDEO opens dialog "Rights to use this video" (Cancel / I agree / I agree, do not show again). That is the
+  user's statement to make: answerRightsDialog cancels and throws a message telling them to answer it once by hand.
+  Never click I agree for them. Consequently an uploaded video tile was never seen; waitForUpload's video branch
+  (flow-video-tile img, no "NN%") is unverified.
+- Built: scene `reference_videos` [{video, from, to, use: edit|motion|camera|likeness|style}] (max 3, Omni, never with
+  frames; core.generate refuses bad combos before queueing). composePrompt adds one explicit sentence per `use`.
+  runGeneration skips pickDuration with videos, attaches them, re-reads the quote (quoteNow) and only then checks
+  max_credits. adviseScene covers frames/Veo/duration/no-use/trim-end pricing/likeness span. flow_edit's description
+  points to `use: "edit"` for redoing PART of a clip with a quote first.
+- Verified: live attach/trim/quote/remove (2.00-6.00 exact, 3.6 s), driver functions from dist; scratchpad videoref.mjs
+  (prompt clauses, advice, validation, real ffmpeg cut 2-5 s = 3.0 s, MCP schema). NOT verified: a paid generation with a
+  video ingredient (what Omni does with edit vs motion), a video upload past the rights dialog.
+- Detail rule (replaces "intent, not instructions"): describe setting, characters (every clip) and light in full, the
+  camera in cinematographer's terms (shot size, lens mm, height/angle, ONE move with direction, speed and end frame), and
+  what must not change; leave out only physics and everyday knowledge. Camera vocabulary list in playbook + PROMPTS.md.

@@ -10,8 +10,32 @@ Check every paid batch with `flow_prompt_check` first: free, never touches Flow,
 - With quoted speech: only the quoted words are spoken, once, in order, nothing before or after.
 - With `asset:` characters: the character lock (and `outfit`, if given).
 
-## Intent over instructions
-Omni reasons, the way Nano Banana does for stills. Spend words on how the shot looks and feels (framing, light, style, mood) and on its one action. Don't explain physics, history or how a thing works: it knows. Camera words it follows literally: one continuous shot / oner, static / locked off, push in, punch in, dolly zoom, over the shoulder, natural smartphone zoom, film camera, webcam style (several are `flow_techniques` presets).
+## Detail buys control
+The closer the result must stay to a reference or a plan, the more fully it is described:
+- **Setting:** place, time of day, weather, materials, what stands in the background.
+- **Characters:** face, hair, build, clothes with colours, in every clip (Flow has no memory between clips).
+- **Camera, in cinematographer's terms:** shot size, lens in mm, camera height and angle, ONE move with its direction, speed and end frame. "A slow 20 cm push-in at seated eye level on a 50 mm lens, ending on a medium close-up", not "the camera moves closer".
+- **Light:** source, direction, quality ("low warm sun from frame left, soft shadows").
+- **What must not change**, named ("the lid stays at the top in every frame").
+
+Leave out only what the model knows by itself: physics, how a violin is held, what a kitchen contains.
+
+Camera words Omni follows literally:
+- Shot sizes: extreme close-up, close-up, medium close-up, medium, cowboy, full, wide, extreme wide.
+- Angles: eye level, low angle, high angle, overhead / top-down, Dutch tilt, over the shoulder, POV.
+- Moves: static / locked off, pan, tilt, push in / pull back (dolly), truck left/right, pedestal or crane up/down, arc / orbit, zoom, punch in, dolly zoom, rack focus, handheld, gimbal glide, one continuous shot / oner.
+- Lenses: 24 mm wide, 35 mm, 50 mm natural, 85 mm portrait, 135 mm compressed, shallow depth of field.
+- Texture: natural smartphone zoom, film camera, webcam style (presets in `flow_techniques`).
+
+## Videos as ingredients (`reference_videos`, Omni only)
+A video can go in as an ingredient, trimmed to the part that matters (`from`, `to` in seconds), with ONE job:
+- `edit`: change this part of the video and keep everything else (the people, timing, camera, sound). Unlike `flow_edit`, Flow shows a price first, and only the trimmed part is redone.
+- `motion`: copy how the people in it move, performed by this scene's characters.
+- `camera`: copy its camera move onto this scene.
+- `likeness`: the person or object to keep (a short span, 3 s or less, works best).
+- `style`: only its look.
+
+Flow sets the clip's length from the video and quotes it counted up to the trim END, not the span: 3-7 s of a clip was priced as 7 s (720p: 3 credits a second up to 10 s). For a late part, pass a LOCAL file (flow_download it first): flow-mcp cuts the part out with ffmpeg before uploading, so only the part is priced. Whether the finished clip also runs to the trim end has not been checked on a paid run yet. Up to 3 videos, never with first/last frames. A video already in the project goes in as `asset:<title>`; uploading a new one needs the user to have answered Flow's "Rights to use this video" prompt once themselves.
 
 ## Shape of a clip
 - One continuous shot, one camera move, named explicitly (static locked-off, slow push-in, orbit, crane up, handheld).

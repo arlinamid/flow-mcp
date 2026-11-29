@@ -1,0 +1,95 @@
+# Changelog
+
+All notable changes to this fork of flow-mcp. The original project is
+[GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork's line starts after its 0.3.0.
+
+## 0.4.0 - 2026-11-29
+
+The fork's first release:
+- moves the server to the MCP 2.0 generation (TypeScript SDK v2, protocol 2026-07-28, Tasks, Skills, approvals inside MCP);
+- adds post-production and previs tools;
+- builds what was learned on real Flow runs into the server.
+
+The server now has 33 tools.
+
+### MCP 2.0
+- **SDK and protocol.** Built on `@modelcontextprotocol/server` v2 instead of the old `@modelcontextprotocol/sdk`. One tool list serves 2026-07-28 clients (`server/discover`, per-request `_meta`) and 2025-era clients. Every answer carries `structuredContent` alongside the JSON text. Slow calls send progress notifications.
+- **Background tasks.** Long tools run as MCP Tasks (the 2026-07-28 Tasks extension, and 2025-11-25 tasks), with progress and cancellation. Records survive a restart, and a task whose process died reads `failed`, never "working" forever. Clients that ask for no task keep the old answer-within-45-s plus `flow_wait` route.
+- **Approvals.** The user confirms credit spends and trashing through MCP elicitation, not the model. `flow_generate` (video), `flow_retry`, `flow_edit`, `flow_continue` and `flow_trash` ask first; declining does nothing. The approval text also shows the prompt-check advice.
+- **Skills.** Workflow guides are served with the Skills extension (SEP-2640), and through `flow_skills` for apps without it: short film, UGC ad, captions, image batches, narration, delivery.
+
+### Added
+- **Post-production:**
+  - `flow_qc`: platform checks, measurements and contact sheets.
+  - `flow_deliver`: one export per platform, with optional captions and QC.
+  - `flow_grade`: correction, match to a reference, looks at a strength.
+  - `flow_autocut`: remove pauses and fillers, with a dry run.
+  - `flow_broll`: cutaways at a keyword or a second.
+  - `flow_music_fit`: cut or loop music to a film's length.
+  - `flow_assemble` now writes a timeline for QC.
+- **`flow_browser`.** Run the Flow Chrome as a visible window or headless. The choice is saved, and Chrome restarts only when the queue is idle. `npm run login` brings a headless Chrome back as a window.
+- **`flow_prompt_check`.** A free pre-flight for `flow_generate` scenes: the exact prompt Flow will get, and advice on what usually goes wrong:
+  - a spoken line too long or short for the clip (about 2.8 words a second after the first);
+  - no sound described;
+  - four or more moving people;
+  - a device named to rule it out;
+  - clear straws, flipped products, turns while tracking;
+  - references with no job;
+  - non-Latin on-screen text;
+  - blocking prompts without camera or facing words.
+
+  `flow_generate` returns the same advice.
+- **Video ingredients.** `reference_videos` on a scene (Omni models, up to 3): a video trimmed with `from`/`to` and given one job:
+  - `edit`: redo this part and keep the rest, with a price shown first, unlike `flow_edit`;
+  - `motion`, `camera`, `blocking`, `likeness`, `style`.
+
+  The trim handles were mapped live. The quote is read after attaching, because a video sets the clip's length. A local video used from a later second is cut out with ffmpeg first, so only the part is priced.
+- **`flow_storyboard`.** A numbered storyboard sheet (shot labels, red action arrows, blue camera arrows, legend, notes) or one annotated still, plus the prompt sentence that tells the model how to read it. Free and local.
+- **`flow_blocking`.** A rough 3D rehearsal rendered with three.js: a mannequin with a marked front and a run cycle, car and box stand-ins, and a keyframed camera with lens and hand-held wobble. Output is an mp4 plus a contact sheet and `camera_text`, the camera move in cinematographer's words. Free and local.
+- **Prompt clauses.** Every video prompt now also asks for one continuous shot (`cuts: true` lifts it). A clip with quoted speech says that only those words are spoken. `flow_edit` adds "keep everything else exactly the same".
+- **Ten new technique presets (49 in all).** Push-in, tilt reveal, over the shoulder, smartphone, webcam, film camera, and an `effect` group: transform on a trigger, sketch to footage, restyle the world not the subject, dive into a picture.
+- **Playbook and film skill.**
+  - Detail buys control: full setting, characters and light, and the camera in cinematographer's terms, with a vocabulary list.
+  - Say what we hear.
+  - Pace lines to the clip.
+  - Give each reference one job.
+  - Storyboard and blocking recipes, with their measured results.
+- **`examples/`.** Two real runs, each with inputs, exact tool arguments, the clip and what was measured: a storyboard sheet filmed as four shots cut on the panel timings (12 credits), and a blocking rehearsal filmed as one take that follows the camera path (8 credits).
+- **`scripts/install-ffmpeg.ps1` and `.sh`.**
+- **`scripts/studio-tasks.mjs`.**
+
+### Changed
+- **Flow UI changes handled:**
+  - every Agent switch layout (Agent / Flow Agent / Turn on/off);
+  - a plain composer with no switch;
+  - a clear refusal for the agent-first composer;
+  - "Create character" now in the + menu.
+- **Captions** take `platform` safe margins.
+- **Documentation:** README has "Directing a shot before you spend". OVERVIEW and GETTING-STARTED describe the new tools and films.
+
+### Fixed
+- **Covered tiles.** Grid tiles hidden under the floating prompt box are scrolled clear before a click. Ctrl-selection works on Windows.
+- **Agent-batch numbering.** A `flow_generate` queued behind an agent batch was saved over the batch's second image. Batches now reserve all their scene numbers.
+- **Video uploads.**
+  - An uploaded video is titled without its extension, and its finished tile holds a `<video>`. The upload waiter and the picker now match both.
+  - The "Rights to use this video" question is never answered by flow-mcp. With the window visible, it waits for the user to answer it.
+- **Ingredient chips** are removed before every job and after a failure ("Clear prompt" did not always do it).
+- **Credit reporting.** A failed video job no longer reports credits it never spent.
+- **Cancellation.** Cancelling a studio task stops it.
+- **`flow_grade`** renders in a staging folder before moving the result into place.
+- **Studio fixes:**
+  - Captions on Windows: ffmpeg concat paths.
+  - Full-range sources are converted to TV range.
+  - Grade levels are anchored at the midpoint.
+  - Beat onsets are corrected for window latency.
+
+### Security
+- The Studio page needs its token (`?token=` or an HttpOnly cookie); the token persists across restarts.
+- A bad `Range` header returns 416 instead of crashing.
+- Downloads no longer move unrelated files out of `~/Downloads`; only matching new media is copied.
+- A project name can no longer climb out of the films folder.
+
+### Notes
+- **Requirements:** Node 20 or newer, ffmpeg (see `scripts/install-ffmpeg.*`), Google Chrome. New dependency: `three` 0.187.0 (pinned), used by `flow_blocking`.
+- **For script authors:** scripts that talk to the server use `@modelcontextprotocol/client` v2.
+- **Credits spent on the tests behind this release:** 12 + 8 + 8 credits on Omni 1.2 Flash at 360p, plus earlier verification runs. Everything else ran on free Nano Banana images.

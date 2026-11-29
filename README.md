@@ -14,7 +14,7 @@ Claude / Codex ──stdio──> flow-mcp ──Chrome DevTools Protocol──>
 **MCP** = Model Context Protocol, the standard that lets Claude use outside tools.
 New here? [GETTING-STARTED.md](GETTING-STARTED.md) takes you from nothing to your first video, step by step, and
 [OVERVIEW.md](OVERVIEW.md) explains what it does in plain English, with no code names. [examples/](examples/) shows real
-runs, with their exact tool calls, finished clips and what was measured.
+runs, with their exact tool calls, finished clips and what was measured. What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

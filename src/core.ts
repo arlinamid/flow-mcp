@@ -15,6 +15,14 @@ import { JobQueue, type Job } from "./queue.js";
 import { BIN, COMPUTER, moveToBin } from "./platform.js";
 import { TECHNIQUES, techniqueById } from "./techniques.js";
 import { renderBlocking, renderStoryboard, nextName } from "./previs.js";
+import { panelInbox, panelMark, panelMessages, panelPost, panelReply } from "./panel.js";
+import { qc } from "./studio/qc.js";
+import { deliver } from "./studio/deliver.js";
+import { grade, LOOK_IDS } from "./studio/grade.js";
+import { autocut } from "./studio/autocut.js";
+import { broll } from "./studio/broll.js";
+import { musicFit } from "./studio/musicfit.js";
+import { PLATFORMS } from "./studio/platforms.js";
 import { adviseEdit, adviseScene, clipSeconds, composeEditPrompt, composePrompt, secondsFor, spokenWords } from "./promptcraft.js";
 
 export const OUTPUT_ROOT = process.env.FLOW_MCP_OUTPUT ?? join(homedir(), "flow-mcp-out");
@@ -102,6 +110,8 @@ const sceneSchema = z.object({
     .optional()
     .describe("Continue the previous scene in this call: its last frame becomes this scene's first frame. Not valid on the first scene or together with first_frame."),
 });
+
+const wordSchema = z.object({ text: z.string(), start: z.number().min(0), end: z.number().min(0) });
 
 // Raw shapes double as MCP input schemas and, wrapped in z.object, as HTTP body validators.
 const captionFields = {
@@ -513,6 +523,116 @@ export const shapes = {
     aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9").describe("The shape of each panel: the clip's shape."),
     legend: z.boolean().optional().describe("Show the red/blue legend on a sheet (default true)."),
   },
+  qc: {
+    video: z.string().min(1).describe("Absolute path of the video."),
+    platform: z.enum(PLATFORM_IDS).optional().describe("Where it is going: checks that platform's frame, limits, loudness and safe zones."),
+    target_lufs: z.number().min(-30).max(-9).optional().describe("Loudness target without a platform. Default -14."),
+    joins: z.array(z.number().min(0)).optional().describe("Seconds where clips meet, if the film was not made by flow_assemble."),
+    sheets: z.boolean().default(true).describe("Write the contact sheets."),
+  },
+  deliver: {
+    video: z.string().min(1).describe("Absolute path of the finished film."),
+    platforms: z.array(z.enum(PLATFORM_IDS)).min(1).max(PLATFORM_IDS.length),
+    fit: z.enum(["auto", "crop", "pad", "blur"]).default("auto").describe("auto crops when the shapes are close and uses blur (the picture whole, a blurred copy filling the frame) when they are not."),
+    focus_x: z.number().min(0).max(1).optional().describe("Crop: which part to keep across, 0 = left, 0.5 = centre (default), 1 = right."),
+    focus_y: z.number().min(0).max(1).optional().describe("Crop: which part to keep down, 0 = top, 0.5 = centre."),
+    captions: z
+      .object({
+        style: z.enum(["bold", "highlight", "reveal", "clean", "boxed"]).default("bold"),
+        text: z.string().max(50_000).optional().describe("The agreed words (see the flow-captions skill); matching words keep their timing."),
+        words: z.array(wordSchema).optional().describe("Word timings from flow_transcribe, so nothing has to be heard again."),
+        language: z.string().optional(),
+        color: z.string().optional(),
+        letters: z.enum(["as_said", "capitals", "lowercase"]).optional(),
+        names: z.array(z.string()).optional(),
+        size: z.union([z.enum(["small", "medium", "large"]), z.number().min(40).max(250)]).optional(),
+      })
+      .optional()
+      .describe("Burn captions into each version at that platform's safe position. Get the user's OK on the words first."),
+    trim_to_limit: z.boolean().default(false).describe("Cut a film that runs past a platform's length limit (half-second fade) instead of only reporting it."),
+    output_dir: z.string().optional().describe("Folder for the files. Default: next to the film."),
+  },
+  grade: {
+    video: z.string().min(1).describe("Absolute path of the clip."),
+    look: z.enum(LOOK_IDS).default("none"),
+    strength: z.number().min(0).max(1).default(0.7).describe("How much of the look, 0-1."),
+    auto_correct: z.boolean().default(true).describe("Fix levels and casts first (ignored when match_to is given)."),
+    match_to: z.string().optional().describe("Absolute path of a clip or still to match, e.g. the first clip of the film."),
+    output_name: z.string().optional().describe("File name. Default: <clip>-graded.mp4 next to it."),
+  },
+  autocut: {
+    video: z.string().min(1).describe("Absolute path of the take (video or audio)."),
+    remove: z.array(z.enum(["silences", "fillers"])).min(1).default(["silences"]),
+    min_silence: z.number().min(0.25).max(10).default(0.7).describe("Shortest pause that counts as dead air, seconds."),
+    keep_pause: z.number().min(0).max(2).default(0.3).describe("How much of each removed pause stays, seconds."),
+    fillers: z.array(z.string().min(1)).optional(),
+    words: z.array(wordSchema).optional().describe("Word timings from flow_transcribe (needed for fillers without whisper.cpp)."),
+    language: z.string().optional(),
+    jump_cut: z.enum(["hard", "punch_in"]).default("hard"),
+    dry_run: z.boolean().default(false),
+    output_name: z.string().optional().describe("Default: <take>-tight.mp4 next to it."),
+  },
+  broll: {
+    video: z.string().min(1).describe("Absolute path of the talking film."),
+    broll: z
+      .array(
+        z.object({
+          clip: z.string().min(1).describe("Absolute path of the cutaway."),
+          keywords: z.array(z.string().min(1)).optional().describe("Words or phrases that call for it."),
+          at: z.number().min(0).optional().describe("Or an exact second in the film."),
+          seconds: z.number().min(0.6).max(30).optional(),
+          from: z.number().min(0).optional().describe("Where in the cutaway to start."),
+        }),
+      )
+      .optional(),
+    folder: z.string().optional().describe("A folder of cutaways, named for what they show."),
+    words: z.array(wordSchema).optional(),
+    language: z.string().optional(),
+    seconds: z.number().min(0.6).max(30).default(2.5).describe("Default cutaway length."),
+    min_gap: z.number().min(0).max(30).default(1.5),
+    max_share: z.number().min(0.05).max(0.9).default(0.4),
+    output_name: z.string().optional().describe("Default: <film>-broll.mp4 next to it."),
+  },
+  music_fit: {
+    music: z.string().min(1).describe("Absolute path of the music."),
+    seconds: z.number().min(1).max(7200).optional().describe("Target length; or give video."),
+    video: z.string().optional().describe("Take the length from this film."),
+    ending: z.enum(["fade", "bar"]).default("fade"),
+    fade_seconds: z.number().min(0.5).max(8).default(2.5),
+    loop_from: z.number().min(0).optional().describe("Where a loop may start, seconds (snapped to a bar line)."),
+    output_name: z.string().optional(),
+    output_dir: z.string().optional(),
+  },
+  platforms: {},
+  panel_post: {
+    kind: z.enum(["help", "suggestion", "ask"]).describe("help = improve this prompt; suggestion = an idea or a change for the assistant; ask = a question."),
+    text: z.string().min(1).max(4000),
+    context: z.record(z.string(), z.unknown()).optional().describe("What the panel shows: tab, scene number, its prompt, the shot settings."),
+  },
+  panel_messages: { since: z.string().optional().describe("Only messages after this id.") },
+  panel_inbox: { all: z.boolean().optional().describe("true = the last 40 messages as context, not just the last 8.") },
+  panel_reply: {
+    reply_to: z.string().optional().describe("Id of the panel request this answers (from flow_panel_inbox). Leave out to push a message or proposal unasked."),
+    text: z.string().min(1).max(8000).describe("What the user reads in the panel: short, plain words."),
+    proposal: z
+      .object({
+        tab: z.enum(["shots", "frames"]).describe("Which list the scenes go into."),
+        mode: z.enum(["update", "append", "replace"]).describe("update = rewrite the prompts of the numbered scenes; append = add scenes; replace = the whole list becomes these scenes."),
+        scenes: z
+          .array(
+            z.object({
+              index: z.number().int().min(1).optional().describe("Scene number to update (1-based); needed for mode update."),
+              prompt: z.string().min(1).max(8000),
+              technique: z.string().optional(),
+            }),
+          )
+          .min(1)
+          .max(50),
+      })
+      .optional()
+      .describe("Scene prompts the user can apply in the panel with one click."),
+  },
+  panel_mark: { id: z.string().min(1), status: z.enum(["applied", "dismissed"]) },
   prompt_check: {
     scenes: z
       .array(sceneSchema)
@@ -563,6 +683,18 @@ export interface Core {
   assemble(a: Args<"assemble">): Promise<unknown>;
   techniques(a: Args<"techniques">): Promise<unknown>;
   prompt_check(a: Args<"prompt_check">): Promise<unknown>;
+  qc(a: Args<"qc">): Promise<unknown>;
+  deliver(a: Args<"deliver">): Promise<unknown>;
+  grade(a: Args<"grade">): Promise<unknown>;
+  autocut(a: Args<"autocut">): Promise<unknown>;
+  broll(a: Args<"broll">): Promise<unknown>;
+  music_fit(a: Args<"music_fit">): Promise<unknown>;
+  platforms(): Promise<unknown>;
+  panel_post(a: Args<"panel_post">): Promise<unknown>;
+  panel_messages(a: Args<"panel_messages">): Promise<unknown>;
+  panel_inbox(a: Args<"panel_inbox">): Promise<unknown>;
+  panel_reply(a: Args<"panel_reply">): Promise<unknown>;
+  panel_mark(a: Args<"panel_mark">): Promise<unknown>;
   blocking(a: Args<"blocking">): Promise<unknown>;
   storyboard(a: Args<"storyboard">): Promise<unknown>;
   voices(): Promise<unknown>;
@@ -968,6 +1100,18 @@ export class LocalCore implements Core {
 
   voices = voicesHere;
   prompt_check = promptCheckHere;
+  qc = qcHere;
+  deliver = deliverHere;
+  grade = gradeHere;
+  autocut = autocutHere;
+  broll = brollHere;
+  music_fit = musicFitHere;
+  platforms = platformsHere;
+  panel_post = async (a: Args<"panel_post">) => panelPost(a);
+  panel_messages = async (a: Args<"panel_messages">) => panelMessages(a);
+  panel_inbox = async (a: Args<"panel_inbox">) => panelInbox(a);
+  panel_reply = async (a: Args<"panel_reply">) => panelReply(a);
+  panel_mark = async (a: Args<"panel_mark">) => panelMark(a);
   blocking = blockingHere;
   storyboard = storyboardHere;
   narrate = narrateHere;
@@ -1008,6 +1152,19 @@ export async function storyboardHere(a: Args<"storyboard">) {
         : `Look at the frame, then generate with reference_images: ["${r.output.replace(/\\/g, "/")}"] (as a reference, NOT as first_frame, or the arrows end up in the video) and a prompt that describes the scene and ends with prompt_clause.`,
   };
 }
+
+// The finishing tools run where they are called (local ffmpeg, no Flow), like narration, so the panel's API and the
+// MCP tools share one implementation. The MCP tools add task progress and cancellation on top.
+export const qcHere = (a: Args<"qc">) => qc(a);
+export const deliverHere = (a: Args<"deliver">) => deliver(a);
+export const gradeHere = (a: Args<"grade">) => grade(a);
+export const autocutHere = (a: Args<"autocut">) => autocut(a);
+export const brollHere = (a: Args<"broll">) => broll(a);
+export const musicFitHere = (a: Args<"music_fit">) => musicFit(a);
+export const platformsHere = async () => ({
+  platforms: Object.values(PLATFORMS).map((p) => ({ id: p.id, label: p.label, width: p.width, height: p.height, max_seconds: p.maxSeconds })),
+  looks: LOOK_IDS,
+});
 
 // Free and local: the exact prompt each scene would send, and what to fix before credits are spent.
 export async function promptCheckHere({ scenes }: Args<"prompt_check">) {

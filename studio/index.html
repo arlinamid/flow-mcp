@@ -172,6 +172,24 @@ audio{width:100%;margin-top:8px;filter:invert(1) hue-rotate(180deg)}
 .capprev img{display:block;max-width:100%;max-height:72vh;object-fit:contain;cursor:crosshair}
 .capprev .empty{padding:16px;text-align:center}
 @media(min-width:760px){.pickrow{grid-template-columns:1fr 1fr}}
+.grid3{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}
+@media (max-width:520px){.grid3{grid-template-columns:1fr 1fr}}
+.hint2{text-transform:none;letter-spacing:0;color:var(--dim);font-weight:400}
+.annot{position:relative;margin-top:10px;border-radius:10px;overflow:hidden;cursor:crosshair;background:#000;border:2px solid var(--line)}
+.annot img{display:block;width:100%;user-select:none;pointer-events:none}
+.annot svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.amark{position:absolute;transform:translate(6px,-50%);font:700 13px var(--mono);padding:2px 6px;border-radius:6px;background:rgba(20,17,14,.82);pointer-events:none;white-space:nowrap}
+.advice{margin-top:10px;padding:10px 12px;border-radius:10px;border:2px solid var(--line);font-size:15px}
+.advice.warn{border-color:var(--warn)}.advice.ok{border-color:var(--go)}
+.advice details{margin-top:6px;color:var(--dim)}.advice summary{cursor:pointer}
+.verdict{display:inline-block;padding:2px 10px;border-radius:999px;font:700 13px var(--mono)}
+.verdict.PASS{background:var(--go);color:#000}.verdict.WARN{background:var(--warn);color:#000}.verdict.FAIL{background:var(--bad);color:#fff}
+.thread{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;margin-bottom:10px}
+.msg{padding:8px 10px;border-radius:10px;background:var(--ink);border:2px solid var(--line);font-size:15px;white-space:pre-wrap}
+.msg.cl{border-color:var(--tally)}
+.msg small{display:block;color:var(--dim);font:600 12px var(--mono);margin-bottom:4px;white-space:normal}
+pre.camtext{white-space:pre-wrap;font:13px/1.45 var(--mono);background:var(--ink);padding:10px;border-radius:10px;border:2px solid var(--line);margin-top:8px}
+.out img,.out video,.out audio{width:100%;border-radius:12px;margin-top:10px;background:#000}
 </style></head>
 <body>
 <div class="clapper"></div>
@@ -186,11 +204,13 @@ audio{width:100%;margin-top:8px;filter:invert(1) hue-rotate(180deg)}
   <nav class="tabs" id="tabs">
     <button data-tab="cast" class="on">Cast<small>characters</small></button>
     <button data-tab="frames">Frames<small>still images</small></button>
+    <button data-tab="previs">Previs<small>plan for free</small></button>
     <button data-tab="shots">Shots<small>video clips</small></button>
     <button data-tab="narrate">Voice<small>narration</small></button>
     <button data-tab="restyle">Restyle<small>edit a clip</small></button>
     <button data-tab="cut">Cut<small>assemble film</small></button>
     <button data-tab="captions">Captions<small>words on screen</small></button>
+    <button data-tab="finish">Finish<small>grade · check · deliver</small></button>
     <button data-tab="library">Library<small>in Flow</small></button>
   </nav>
 
@@ -241,6 +261,50 @@ audio{width:100%;margin-top:8px;filter:invert(1) hue-rotate(180deg)}
         </div>
       </section>
 
+      <!-- PREVIS -->
+      <section class="panel" data-panel="previs">
+        <div class="step">Plan · free</div>
+        <h2>Previs <small>free · local</small></h2>
+        <p class="lede">Direct a shot before spending. A <b>storyboard</b> lays out the shots with camera and action arrows; Flow then films the panels in order. A <b>blocking rehearsal</b> moves simple stand-ins and a camera through a 3D scene; Flow then films the real look along the same path.</p>
+
+        <h2 style="margin-top:6px">Storyboard</h2>
+        <div class="card">
+          <div class="grid2">
+            <div><label class="f">Project folder</label><input type="text" id="pv_project" placeholder="MyFilm"></div>
+            <div><label class="f">Title (optional)</label><input type="text" id="pv_title" placeholder="The lantern"></div>
+          </div>
+          <label class="f">Panel shape</label><div class="seg" data-seg="pv_aspect"></div>
+          <label class="f">Draw on a panel picture</label><div class="seg" data-seg="pv_tool"></div>
+          <label class="f">Label for the next arrow or mark (optional)</label><input type="text" id="pv_label" placeholder="turns to camera">
+          <p class="empty" style="margin-top:4px">Arrows: click where it starts, then where it ends. Marks: one click. Red = action, blue = camera.</p>
+        </div>
+        <div id="pv_panels"></div>
+        <button class="btn ghost add" id="pv_add">+ Add panel</button>
+        <div class="card" style="margin-top:12px">
+          <label class="f">Notes (one per line)</label><textarea id="pv_notes" style="min-height:80px" placeholder="Dusk; the lantern is the only warm light"></textarea>
+          <div class="rowbtns"><button class="btn" id="pv_make">Make storyboard</button></div>
+          <div id="pv_out" class="out"></div>
+        </div>
+
+        <h2 style="margin-top:18px">Blocking rehearsal</h2>
+        <div class="card">
+          <div class="grid2">
+            <div><label class="f">Start from</label><select id="pb_preset">
+              <option value="runner">One take: overhead, down behind a runner, round to the face</option>
+              <option value="orbit">Orbit around a standing person</option>
+              <option value="crane">Crane up from behind as someone walks away</option>
+              <option value="carpass">A car passes; the camera pans with it</option>
+            </select></div>
+            <div><label class="f">Length (s)</label><input type="number" id="pb_dur" min="1" max="15" step="1" value="8"></div>
+          </div>
+          <label class="f">Frame</label><div class="seg" data-seg="pb_aspect"></div>
+          <label class="f">Scene (stand-ins and camera keys, metres, y up) <span class="hint2">edit freely</span></label>
+          <textarea id="pb_spec" spellcheck="false" style="min-height:220px;font:13px/1.4 var(--mono)"></textarea>
+          <div class="rowbtns"><button class="btn small ghost" id="pb_reset">Reset to the preset</button><button class="btn" id="pb_render">Render rehearsal</button></div>
+          <div id="pb_out" class="out"></div>
+        </div>
+      </section>
+
       <!-- SHOTS -->
       <section class="panel" data-panel="shots">
         <div class="step">Step 3</div>
@@ -265,6 +329,7 @@ audio{width:100%;margin-top:8px;filter:invert(1) hue-rotate(180deg)}
         <h2 style="margin-top:18px">Shots <small id="s_count"></small></h2>
         <div id="s_scenes"></div>
         <button class="btn ghost add" data-add="shots">+ Add shot</button>
+        <div class="rowbtns"><button class="btn small" id="s_check">Check prompts · free</button><span class="empty" id="s_checkNote" style="align-self:center"></span></div>
 
         <h2 style="margin-top:18px">Carry on from a clip you already made</h2>
         <p class="lede">Picks up on the real last frame of a finished clip, so the two play as one unbroken take with no visible cut. Flow makes you choose one of two things: an <b>exact</b> join, where the person's look comes from that frame itself, or a <b>locked character</b>, where the face stays put but the opening frame is only close. It cannot do both at once.</p>
@@ -395,6 +460,65 @@ audio{width:100%;margin-top:8px;filter:invert(1) hue-rotate(180deg)}
         </div>
       </section>
 
+      <!-- FINISH -->
+      <section class="panel" data-panel="finish">
+        <div class="step">Step 7</div>
+        <h2>Finish <small>free · local</small></h2>
+        <p class="lede">Colour, tighten, cut away, fit the music, check and deliver a film, on <span data-place="computer">this Mac</span>. Each result can become the video for the next step.</p>
+        <div class="card">
+          <label class="f">Video</label>
+          <div class="slots"><div class="slot" data-slot="fin:video" data-i="0"></div></div>
+          <div class="rowbtns" style="flex-wrap:nowrap"><input type="text" id="fi_path" spellcheck="false" placeholder="…or paste where a video is saved" style="flex:1;min-width:0"><button type="button" class="btn small" id="fi_pathgo">Use</button></div>
+        </div>
+
+        <h2 style="margin-top:18px">Grade</h2>
+        <div class="card">
+          <div class="grid2">
+            <div><label class="f">Look</label><select id="fi_look"></select></div>
+            <div><label class="f" for="fi_str">Strength <span id="fi_strOut" class="hint2"></span></label><input type="range" id="fi_str" min="0" max="100" step="5" value="70"></div>
+          </div>
+          <label class="check"><input type="checkbox" id="fi_auto" checked>Fix flat levels and colour casts first</label>
+          <label class="f">Match the colour of (optional)</label>
+          <div class="slots"><div class="slot" data-slot="fin:match" data-i="0"></div></div>
+          <div class="rowbtns"><button class="btn" id="fi_grade">Grade</button></div>
+          <div id="fi_gradeOut" class="out"></div>
+        </div>
+
+        <h2 style="margin-top:18px">Tighten a talking take</h2>
+        <div class="card">
+          <label class="check"><input type="checkbox" id="fi_fillers">Also remove filler words (um, uh…)</label>
+          <div class="rowbtns"><button class="btn small ghost" id="fi_dry">Show the cuts first</button><button class="btn" id="fi_cut">Cut dead air</button></div>
+          <div id="fi_cutOut" class="out"></div>
+        </div>
+
+        <h2 style="margin-top:18px">Cutaways (B-roll)</h2>
+        <div class="card">
+          <div id="fi_broll"></div>
+          <div class="rowbtns"><button class="btn small ghost" id="fi_brollAdd">+ Add cutaway</button><button class="btn" id="fi_brollGo">Lay cutaways</button></div>
+          <div id="fi_brollOut" class="out"></div>
+        </div>
+
+        <h2 style="margin-top:18px">Fit music to the film</h2>
+        <div class="card">
+          <div class="slots"><div class="slot" data-slot="fin:music" data-i="0"></div></div>
+          <label class="f">Ending</label><div class="seg" data-seg="fi_ending"></div>
+          <div class="rowbtns"><button class="btn" id="fi_music">Fit music</button></div>
+          <div id="fi_musicOut" class="out"></div>
+        </div>
+
+        <h2 style="margin-top:18px">Check and deliver</h2>
+        <div class="card">
+          <label class="f">Where it is going</label>
+          <div id="fi_plats" class="swatches" style="flex-wrap:wrap;gap:8px"></div>
+          <div class="grid2">
+            <div><label class="f">Reframe</label><select id="fi_fit"><option value="auto">Auto</option><option value="crop">Crop</option><option value="pad">Pad</option><option value="blur">Blurred fill</option></select></div>
+            <div><label class="check" style="margin-top:34px"><input type="checkbox" id="fi_trim">Cut to the platform's length limit</label></div>
+          </div>
+          <div class="rowbtns"><button class="btn small ghost" id="fi_qc">Check for the first platform</button><button class="btn" id="fi_deliver">Make platform versions</button></div>
+          <div id="fi_qcOut" class="out"></div>
+        </div>
+      </section>
+
       <!-- LIBRARY -->
       <section class="panel" data-panel="library">
         <div class="step">Reference</div>
@@ -410,6 +534,15 @@ audio{width:100%;margin-top:8px;filter:invert(1) hue-rotate(180deg)}
     </main>
 
     <aside class="side">
+      <section id="askCard">
+        <h2>Claude <small>prompts &amp; help</small></h2>
+        <div class="card">
+          <div class="thread" id="askThread"><p class="empty">Ask for a better prompt, suggest a change, or press <b>Ask Claude</b> on a shot. Claude answers here, and you can apply its prompts with one click.</p></div>
+          <textarea id="askText" style="min-height:70px" placeholder="Make shot 2 more dramatic, or write me a 4-shot ad for this product…"></textarea>
+          <div class="rowbtns"><select id="askKind" style="width:auto"><option value="suggestion">Suggestion</option><option value="ask">Question</option><option value="help">Prompt help</option></select><button class="btn small" id="askSend">Send to Claude</button></div>
+          <p class="empty" id="askNote" style="margin-top:6px">Claude sees this the next time you talk to it in Claude Code, or right away when its panel watcher is running.</p>
+        </div>
+      </section>
       <section>
         <h2>Monitor</h2>
         <div class="card"><div id="pacing"></div><div id="jobs"><p class="empty">Nothing queued yet.</p></div></div>
@@ -458,7 +591,8 @@ const guard = () => { if (!LIVE) { toast("Not connected — start Flow Studio fi
 // then 6 a second; 360p a third of that. Quotes read from Flow's own settings popover.
 const omni12 = (res, d) => (res === "360p" ? (d <= 10 ? d : 10 + 2 * (d - 10)) : d <= 10 ? 3 * d : 30 + 6 * (d - 10));
 const VIDEO_COST = { "Omni 1.2 Flash": omni12, "Omni 1.1 Flash": { "360p": { 4: 4, 6: 5, 8: 6, 10: 7 }, "720p": { 4: 7, 6: 10, 8: 12, 10: 15 } }, "Veo 3.1 - Lite": 10, "Veo 3.1 - Fast": 20, "Veo 3.1 - Quality": 100 };
-const blank = () => ({ prompt: "", technique: "", chain: false, match: false, first: null, last: null, refs: [] });
+const blank = () => ({ prompt: "", technique: "", chain: false, match: false, first: null, last: null, refs: [], vref: null, cuts: false });
+const pblank = () => ({ image: null, shot: "", camera: "", seconds: 3, action: "", arrows: [], marks: [] });
 const DEFAULTS = {
   tab: "cast",
   frames: { project: "MyFilm", aspect: "16:9", variants: 1, engine: "exact", scenes: [blank()] },
@@ -466,8 +600,13 @@ const DEFAULTS = {
   narrate: { project: "MyFilm", engine: "kokoro", kokoroVoice: "am_michael", speed: 100, geminiVoice: "Charon", text: "", style: "" },
   cut: { project: "MyFilm", music: null, voiceover: null, hold: true, clips: [] },
   captions: { video: null, style: "bold", position: "bottom", size: 100, colors: {}, text: "" },
+  previs: { project: "MyFilm", title: "", aspect: "16:9", tool: "action", notes: "", panels: [pblank()], preset: "runner", duration: 8, baspect: "16:9", spec: "" },
+  finish: { video: null, look: "none", strength: 70, auto: true, match: null, platforms: ["tiktok"], fit: "auto", trim: false, fillers: false, music: null, ending: "fade", broll: [{ clip: null, keywords: "" }] },
 };
 const S = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.getItem("flow-studio-v2") || "{}"));
+// Saved state from before a feature existed lacks its keys: fill them in from the defaults.
+for (const k of ["previs", "finish"]) S[k] = Object.assign(structuredClone(DEFAULTS[k]), S[k] ?? {});
+for (const sc of [...S.shots.scenes, ...S.frames.scenes]) { sc.vref ??= null; sc.cuts ??= false; sc.refs ??= []; }
 const save = () => localStorage.setItem("flow-studio-v2", JSON.stringify(S));
 if (!["kokoro", "gemini"].includes(S.narrate.engine)) S.narrate.engine = "kokoro"; // the computer-voice engine is gone
 let TECH = [], VOICES = { kokoro: [], gemini: [] }, CAST = [], LIB = [], GAL = [], castImage = null, pickTarget = null, busy = false;
@@ -505,6 +644,10 @@ const SEGS = {
   s_variants: { get: () => S.shots.variants, set: (v) => (S.shots.variants = +v), opts: [1, 2, 3, 4] },
   cap_pos: { get: () => (typeof S.captions.position === "string" ? S.captions.position : ""), set: (v) => { S.captions.position = v; capPreviewSoon(); }, opts: ["bottom", "middle", "top"], labels: { bottom: "Bottom", middle: "Middle", top: "Top" } },
   cap_letters: { get: () => capLetters(S.captions.style), set: (v) => { (S.captions.letters ??= {})[S.captions.style] = v; capPreviewSoon(); }, opts: ["as_said", "capitals", "lowercase"], labels: { as_said: "Normal", capitals: "CAPS", lowercase: "lower" } },
+  pv_aspect: { get: () => S.previs.aspect, set: (v) => (S.previs.aspect = v), opts: ["16:9", "9:16", "1:1"] },
+  pv_tool: { get: () => S.previs.tool, set: (v) => { S.previs.tool = v; pvPending = null; }, opts: ["action", "camera", "mark"], labels: { action: "Action arrow", camera: "Camera arrow", mark: "Mark" } },
+  pb_aspect: { get: () => S.previs.baspect, set: (v) => (S.previs.baspect = v), opts: ["16:9", "9:16", "1:1"] },
+  fi_ending: { get: () => S.finish.ending, set: (v) => (S.finish.ending = v), opts: ["fade", "bar"], labels: { fade: "Fade out", bar: "End on a bar" } },
   n_engine: { get: () => S.narrate.engine, set: (v) => (S.narrate.engine = v), opts: ["kokoro", "gemini"], labels: { kokoro: "Kokoro", gemini: "Google AI Studio" } },
 };
 function renderSegs() {
@@ -527,13 +670,26 @@ function slotHtml(kind, i, val, label) {
   const pic = val?.path && /\.(jpe?g|png|webp|gif)$/i.test(val.path);
   return `<div class="slot" data-slot="${kind}" data-i="${i}">${pic ? `<img src="${media(val.path)}">` : ""}
     ${val ? `<button class="x" data-clear="${kind}" data-i="${i}">×</button><span class="tag">${esc(name)}</span>`
-          : `<span>${label}</span><span class="two"><button type="button" data-src="upload">Upload</button><button type="button" data-src="flow">${/music|voiceover/.test(kind) ? "My narrations" : "From Flow"}</button></span>`}</div>`;
+          : `<span>${label}</span><span class="two">${slotSources(kind).map(([src, l]) => `<button type="button" data-src="${src}">${l}</button>`).join("")}</span>`}</div>`;
 }
+// Where each kind of slot can take a file from.
+function slotSources(kind) {
+  if (/^vref/.test(kind)) return [["upload", "Upload"], ["flowvideo", "From Flow"], ["local:video", "My films"]];
+  if (/^sbimg/.test(kind)) return [["upload", "Upload"], ["local:image", "My stills"]];
+  if (/^fin:(video|match|broll)/.test(kind)) return [["upload", "Upload"], ["local:video", "My films"]];
+  if (/^fin:music/.test(kind)) return [["upload", "Upload"], ["local:audio", "My audio"]];
+  if (/music|voiceover/.test(kind)) return [["upload", "Upload"], ["flow", "My narrations"]];
+  return [["upload", "Upload"], ["flow", "From Flow"]];
+}
+const acceptFor = (kind, audio) => (/^fin:music/.test(kind) || audio ? "audio/*" : /^fin:match/.test(kind) ? "video/*,image/*" : /^(vref|fin:)/.test(kind) ? "video/*" : "image/*");
 function setSlot(kind, idx, val) {
   if (kind === "capvideo") return void setCapVideo(val);
   if (kind === "cast") castImage = val;
   else if (kind === "music" || kind === "voiceover") S.cut[kind] = val;
   else if (kind === "clip") { (S.cut.clips ??= []); if (val) S.cut.clips.push(val); }
+  else if (kind.startsWith("vref")) { const [, group, i] = kind.split(":"); const sc = S[group].scenes[+i]; sc.vref = val ? { ...val, use: sc.vref?.use ?? "edit" } : null; }
+  else if (kind.startsWith("sbimg")) S.previs.panels[+kind.split(":")[1]].image = val;
+  else if (kind.startsWith("fin:")) { const f = kind.slice(4); if (f.startsWith("broll")) S.finish.broll[+f.split(":")[1]].clip = val; else S.finish[f] = val; }
   else if (kind.startsWith("ref")) { const [, group, i, j] = kind.split(":"); const sc = S[group].scenes[+i]; val ? (sc.refs[+j] = val) : sc.refs.splice(+j, 1); }
   else { const [, group, i] = kind.split(":"); S[group].scenes[+i][kind.startsWith("first") ? "first" : "last"] = val; }
   save(); renderAll();
@@ -545,8 +701,11 @@ document.addEventListener("click", (e) => {
   if (slot && src) {
     pickTarget = { kind: slot.dataset.slot, i: slot.dataset.i };
     const audio = /music|voiceover/.test(slot.dataset.slot);
-    if (src.dataset.src === "flow") openPicker(audio);
-    else { $("#file").accept = audio ? "audio/*" : "image/*"; $("#file").click(); }
+    const how = src.dataset.src;
+    if (how === "flow") openPicker(audio);
+    else if (how === "flowvideo") openPicker(false, true);
+    else if (how.startsWith("local:")) openLocal(how.slice(6));
+    else { $("#file").accept = acceptFor(slot.dataset.slot, audio); $("#file").click(); }
   }
 });
 $("#file").addEventListener("change", async (e) => {
@@ -557,7 +716,7 @@ $("#file").addEventListener("change", async (e) => {
     setSlot(pickTarget.kind, pickTarget.i, { path: data.path, name: f.name });
   } catch (err) { toast(err.message, true); }
 });
-async function openPicker(audioOnly) {
+async function openPicker(audioOnly, videoOnly) {
   $("#picker h2").textContent = "Pick from Flow"; $("#picker p.empty").textContent = "Media already in the open Flow project.";
   $("#pickList").innerHTML = `<p class="empty">Reading your Flow project…</p>`; picker.showModal();
   if (audioOnly) {
@@ -571,7 +730,7 @@ async function openPicker(audioOnly) {
   }
   try {
     if (!LIB.length) LIB = await api("assets");
-    $("#pickList").innerHTML = LIB.map((a, n) => `<button data-n="${n}"><span>${esc(a.name)}</span><em>${a.kind}</em></button>`).join("") || `<p class="empty">Nothing in the project yet.</p>`;
+    $("#pickList").innerHTML = LIB.map((a, n) => [a, n]).filter(([a]) => !videoOnly || a.kind === "video").map(([a, n]) => `<button data-n="${n}"><span>${esc(a.name)}</span><em>${a.kind}</em></button>`).join("") || `<p class="empty">Nothing in the project yet.</p>`;
   } catch (err) { $("#pickList").innerHTML = `<p class="empty" style="color:var(--bad)">${esc(err.message)}</p>`; }
 }
 $("#pickList").addEventListener("click", (e) => { const b = e.target.closest("button[data-n]"); if (!b) return; setSlot(pickTarget.kind, pickTarget.i, { asset: LIB[+b.dataset.n].name }); picker.close(); });
@@ -640,9 +799,14 @@ function sceneCards(group) {
       ${video ? `<label class="f">Frames (first → last)</label><div class="slots">${sc.chain ? `<div class="slot" style="cursor:default"><span class="tag">↳ last frame of shot ${i}</span></div>` : slotHtml(`first:${group}:${i}`, i, sc.first, "First frame")}${slotHtml(`last:${group}:${i}`, i, sc.last, "Last frame")}</div>` : ""}
       <label class="f">References (character, product — max 3)</label>
       <div class="slots">${sc.refs.map((r, j) => slotHtml(`ref:${group}:${i}:${j}`, `${i}:${j}`, r, "")).join("")}${sc.refs.length < 3 ? slotHtml(`ref:${group}:${i}:${sc.refs.length}`, `${i}:${sc.refs.length}`, null, "Reference") : ""}</div>
+      ${video ? `<label class="f">Video reference <span class="hint2">redo part of it, or copy its motion, camera or blocking</span></label>
+      <div class="slots">${slotHtml(`vref:${group}:${i}`, i, sc.vref, "Video")}</div>
+      ${sc.vref ? `<div class="grid3"><div><label class="f">Use it to</label><select data-vk="use">${VUSES.map(([v, l]) => `<option value="${v}" ${v === (sc.vref.use || "edit") ? "selected" : ""}>${l}</option>`).join("")}</select></div><div><label class="f">From (s)</label><input type="number" min="0" step="0.1" data-vk="from" value="${sc.vref.from ?? ""}"></div><div><label class="f">To (s)</label><input type="number" min="0" step="0.1" data-vk="to" value="${sc.vref.to ?? ""}"></div></div>` : ""}
+      <label class="check"><input type="checkbox" data-k="cuts" ${sc.cuts ? "checked" : ""}>Several shots in this clip (a storyboard): allow cuts</label>` : ""}
       ${i > 0 && video ? `<label class="check"><input type="checkbox" data-k="chain" ${sc.chain ? "checked" : ""}>Continue from shot ${i} (seamless stitch)</label>` : ""}
       ${i > 0 && !video ? `<label class="check"><input type="checkbox" data-k="match" ${sc.match ? "checked" : ""}>Match previous frame (same character drawing, palette and style)</label>` : ""}
-      <div class="bar"><button class="btn small ghost" data-act="up">↑</button><button class="btn small ghost" data-act="down">↓</button><button class="btn small ghost" data-act="dup">Duplicate</button><button class="btn small ghost" data-act="del">Delete</button></div></div>`;
+      ${CHECKS[group][i] ? adviceHtml(CHECKS[group][i]) : ""}
+      <div class="bar"><button class="btn small ghost" data-askhelp>Ask Claude</button><button class="btn small ghost" data-act="up">↑</button><button class="btn small ghost" data-act="down">↓</button><button class="btn small ghost" data-act="dup">Duplicate</button><button class="btn small ghost" data-act="del">Delete</button></div></div>`;
   }).join("");
 }
 function renderScenes() {
@@ -1041,9 +1205,17 @@ $("#l_trash").onclick = async () => {
 };
 
 /* ---------- roll ---------- */
+// A video reference sets the clip's length: Flow counts up to the trim end; a local file used from a later second is cut
+// first, so only the part counts.
+const sceneLength = (sc) => {
+  const v = sc.vref;
+  if (!v || v.to == null) return S.shots.duration;
+  const cut = v.path && (v.from ?? 0) >= 0.5;
+  return Math.max(3, Math.floor(cut ? v.to - v.from : v.to));
+};
 const sceneCost = (sc) => {
   const m = VIDEO_COST[S.shots.model];
-  const per = typeof m === "number" ? m : typeof m === "function" ? m(S.shots.resolution, S.shots.duration) : m[S.shots.resolution][S.shots.duration];
+  const per = typeof m === "number" ? m : typeof m === "function" ? m(S.shots.resolution, sceneLength(sc)) : m[S.shots.resolution][S.shots.duration];
   return per * S.shots.variants;
 };
 function estimate() {
@@ -1063,22 +1235,17 @@ function estimate() {
     btn.disabled = busy || !ready.length;
   } else {
     const narrateCost = "Free";
-    $("#estNum").textContent = { cast: "Free", narrate: narrateCost, restyle: "≈ 20 credits", cut: "Free", library: "Free" }[tab] ?? "";
-    $("#estSub").textContent = { cast: "characters cost nothing", narrate: S.narrate.engine === "gemini" ? "Google AI Studio, free" : `Kokoro, on ${PLACE.computer}`, restyle: "use Restyle clip", cut: "use Assemble film", library: "downloads cost nothing" }[tab] ?? "";
+    $("#estNum").textContent = { cast: "Free", narrate: narrateCost, restyle: "≈ 20 credits", cut: "Free", library: "Free", previs: "Free", finish: "Free" }[tab] ?? "";
+    $("#estSub").textContent = { cast: "characters cost nothing", narrate: S.narrate.engine === "gemini" ? "Google AI Studio, free" : `Kokoro, on ${PLACE.computer}`, restyle: "use Restyle clip", cut: "use Assemble film", library: "downloads cost nothing", previs: "storyboards and rehearsals run locally", finish: `everything runs on ${PLACE.computer}` }[tab] ?? "";
     btn.disabled = true;
   }
 }
-$("#roll").onclick = async () => {
-  if (!guard()) return;
-  const group = S.tab === "shots" ? "shots" : "frames";
+// The scenes exactly as flow_generate gets them, and which card each came from.
+function buildScenes(group) {
   const cfg = S[group], video = group === "shots";
-  const list = cfg.scenes.filter((x) => x.prompt.trim());
-  if (!list.length) return;
+  const idx = [];
+  const list = cfg.scenes.filter((x, i) => x.prompt.trim() && idx.push(i) > -1);
   const ref = (v) => (v ? (v.asset ? `asset:${v.asset}` : v.path) : undefined);
-  if (!video && cfg.engine === "agent") {
-    try { await api("agent", { project: cfg.project, scenes: list.map((s) => s.prompt.trim()), aspect_ratio: cfg.aspect }); toast("Handed to Flow's agent."); poll(); } catch (err) { toast(err.message, true); }
-    return;
-  }
   const scenes = list.map((sc, i) => ({
     prompt: sc.prompt.trim(),
     type: video ? "video" : "image",
@@ -1087,12 +1254,49 @@ $("#roll").onclick = async () => {
     technique: sc.technique || undefined,
     reference_images: sc.refs.length ? sc.refs.map(ref) : undefined,
     ...(video
-      ? { model: cfg.model, max_credits: cfg.max, download_quality: cfg.quality, ...(cfg.model.startsWith("Omni") ? { duration: cfg.duration, resolution: cfg.resolution } : {}), chain_previous: (i > 0 && sc.chain) || undefined, first_frame: sc.chain ? undefined : ref(sc.first), last_frame: ref(sc.last) }
+      ? {
+          model: cfg.model, max_credits: cfg.max, download_quality: cfg.quality,
+          ...(cfg.model.startsWith("Omni") ? { duration: sc.vref ? undefined : cfg.duration, resolution: cfg.resolution } : {}),
+          chain_previous: (i > 0 && sc.chain) || undefined, first_frame: sc.chain ? undefined : ref(sc.first), last_frame: ref(sc.last),
+          cuts: sc.cuts || undefined,
+          reference_videos: sc.vref ? [{ video: ref(sc.vref), use: sc.vref.use || "edit", from: sc.vref.from, to: sc.vref.to }] : undefined,
+        }
       : { max_credits: 0, reference_previous: (i > 0 && sc.match) || undefined }),
   }));
+  return { scenes, idx, list };
+}
+const CHECKS = { shots: {}, frames: {} };
+function adviceHtml(c) {
+  return `<div class="advice ${c.advice.length ? "warn" : "ok"}"><b>${c.advice.length ? `${c.advice.length} thing${c.advice.length > 1 ? "s" : ""} to fix before spending` : "Looks ready"}</b>${c.advice.map((a) => `<div>• ${esc(a)}</div>`).join("")}<details><summary>The exact prompt Flow will get</summary><p>${esc(c.prompt)}</p></details></div>`;
+}
+async function checkPrompts(group) {
+  const { scenes, idx } = buildScenes(group);
+  if (!scenes.length) { toast("Write a prompt first.", true); return null; }
+  const r = await api("prompt_check", { scenes });
+  CHECKS[group] = {};
+  r.scenes.forEach((c, k) => (CHECKS[group][idx[k]] = c));
+  renderScenes();
+  $("#s_checkNote").textContent = r.summary;
+  return r;
+}
+$("#s_check").onclick = async () => { if (!guard()) return; try { await checkPrompts("shots"); } catch (err) { toast(err.message, true); } };
+$("#roll").onclick = async () => {
+  if (!guard()) return;
+  const group = S.tab === "shots" ? "shots" : "frames";
+  const cfg = S[group], video = group === "shots";
+  const { scenes, list } = buildScenes(group);
+  if (!list.length) return;
+  if (!video && cfg.engine === "agent") {
+    try { await api("agent", { project: cfg.project, scenes: list.map((s) => s.prompt.trim()), aspect_ratio: cfg.aspect }); toast("Handed to Flow's agent."); poll(); } catch (err) { toast(err.message, true); }
+    return;
+  }
   const cost = video ? list.reduce((n, s) => n + sceneCost(s), 0) : 0;
-  if (cost > 0 && !confirm(`Queue ${scenes.length} shot(s) for about ${cost} credits?`)) return;
-  try { await api("generate", { project: cfg.project, scenes }); toast(video ? "Rolling." : "Rendering frames."); poll(); } catch (err) { toast(err.message, true); }
+  let advice = "";
+  if (video) {
+    try { const r = await checkPrompts("shots"); const n = r.scenes.filter((c) => c.advice.length).length; if (n) advice = `\n\n${n} shot(s) have advice (shown on the cards). Roll anyway?`; } catch {}
+  }
+  if (cost > 0 && !confirm(`Queue ${scenes.length} shot(s) for about ${cost} credits?${advice}`)) return;
+  try { const out = await api("generate", { project: cfg.project, scenes }); toast(video ? "Rolling." : "Rendering frames."); poll(); if (out.advice?.length) toast(`${out.advice.length} shot(s) had advice; see the cards.`); } catch (err) { toast(err.message, true); }
 };
 
 /* ---------- monitor + gallery ---------- */
@@ -1105,7 +1309,7 @@ async function loadGallery(prefer) {
   renderGallery(); renderTakes();
 }
 // Which saved files each tab's gallery shows. Shots uses stills as first and last frames as well as clips.
-const GALLERY_KINDS = { cast: ["image"], frames: ["image"], shots: ["video", "image"], restyle: ["video"], cut: ["video"], captions: ["video"] };
+const GALLERY_KINDS = { cast: ["image"], frames: ["image"], previs: ["image", "video"], shots: ["video", "image"], restyle: ["video"], cut: ["video"], captions: ["video"], finish: ["video"] };
 // How to name this computer and its bin. Starts with the Mac wording and is replaced by what the server reports, so a
 // PC says "this PC" and "the Recycle Bin".
 let PLACE = { computer: "this Mac", bin: "the Mac's Trash", binShort: "Mac Trash", platform: "darwin" };
@@ -1216,6 +1420,295 @@ async function poll(detailed = false) {
   } catch { $("#status").innerHTML = `<span class="pill"><i class="tally down"></i>Server offline</span>`; timer = setTimeout(poll, 5000); }
 }
 
+/* ---------- local pickers ---------- */
+async function openLocal(kind) {
+  if (!guard()) return;
+  $("#picker h2").textContent = kind === "image" ? "Pick from my stills" : kind === "audio" ? "Pick audio" : "Pick from my films";
+  $("#picker p.empty").textContent = `Saved on ${PLACE.computer}.`;
+  $("#pickList").innerHTML = `<p class="empty">Reading…</p>`; picker.showModal();
+  try {
+    const { projects } = await api("outputs");
+    const files = projects.flatMap((p) => p.files.filter((f) => f.kind === kind).map((f) => ({ path: f.path, name: `${p.name} / ${f.name}` })));
+    $("#pickList").innerHTML = files.map((f) => `<button data-local="${esc(f.path)}" data-name="${esc(f.name)}"><span>${esc(f.name)}</span><em>${kind}</em></button>`).join("") || `<p class="empty">Nothing saved yet.</p>`;
+  } catch (err) { $("#pickList").innerHTML = `<p class="empty" style="color:var(--bad)">${esc(err.message)}</p>`; }
+}
+$("#pickList").addEventListener("click", (e) => { const b = e.target.closest("button[data-local]"); if (!b || !pickTarget) return; setSlot(pickTarget.kind, pickTarget.i, { path: b.dataset.local, name: b.dataset.name }); picker.close(); });
+
+/* ---------- shots: video reference fields + Ask Claude on a scene ---------- */
+const VUSES = [["edit", "Redo this part (keep the rest)"], ["motion", "Copy how people move"], ["camera", "Copy the camera move"], ["blocking", "Follow a blocking rehearsal"], ["likeness", "Keep this person or object"], ["style", "Take only its look"]];
+document.addEventListener("input", (e) => {
+  const k = e.target.dataset.vk; if (!k) return;
+  const card = e.target.closest(".scene"); if (!card) return;
+  const sc = S[card.dataset.group].scenes[+card.dataset.i]; if (!sc.vref) return;
+  const v = e.target.value;
+  sc.vref[k] = k === "use" ? v : v === "" ? undefined : +v;
+  save(); estimate();
+});
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-askhelp]"); if (!b || !guard()) return;
+  const card = b.closest(".scene"), group = card.dataset.group, i = +card.dataset.i, sc = S[group].scenes[i], video = group === "shots";
+  const cfg = S[group];
+  try {
+    await api("panel_post", {
+      kind: "help",
+      text: `Improve the prompt of ${video ? "shot" : "frame"} ${i + 1}.${sc.prompt.trim() ? "" : " It is empty: write one that fits the project."}`,
+      context: {
+        tab: group, scene: i + 1, prompt: sc.prompt, project: cfg.project, technique: sc.technique || undefined,
+        settings: video ? { model: cfg.model, duration: cfg.duration, resolution: cfg.resolution, aspect: cfg.aspect } : { aspect: cfg.aspect },
+        references: sc.refs.map((r) => r.asset ?? r.name), video_reference: sc.vref ? { name: sc.vref.asset ?? sc.vref.name, use: sc.vref.use, from: sc.vref.from, to: sc.vref.to } : undefined,
+        advice: CHECKS[group][i]?.advice,
+      },
+    });
+    toast("Sent to Claude. The answer shows in the Claude box.");
+    pollAsk(true);
+  } catch (err) { toast(err.message, true); }
+});
+
+/* ---------- previs: storyboard ---------- */
+let pvPending = null;
+const INK = { action: "#e0242c", camera: "#1f78ff" };
+function annotSvg(p, i) {
+  const lines = p.arrows.map((a) => {
+    const pts = a.points.map(([x, y]) => `${x * 100},${y * 100}`).join(" ");
+    const [ex, ey] = a.points[a.points.length - 1];
+    return `<polyline points="${pts}" fill="none" stroke="${INK[a.kind]}" stroke-width="4" vector-effect="non-scaling-stroke" stroke-linecap="round"/><circle cx="${ex * 100}" cy="${ey * 100}" r="1.4" fill="${INK[a.kind]}"/>`;
+  }).join("");
+  const marks = p.marks.map((m) => `<circle cx="${m.at[0] * 100}" cy="${m.at[1] * 100}" r="2.2" fill="none" stroke="${INK.action}" stroke-width="3" vector-effect="non-scaling-stroke"/>`).join("");
+  const pend = pvPending?.i === i ? `<circle cx="${pvPending.p[0] * 100}" cy="${pvPending.p[1] * 100}" r="1.2" fill="#fff"/>` : "";
+  const labels = [...p.arrows.filter((a) => a.label).map((a) => ({ at: a.points[a.points.length - 1], label: a.label, color: INK[a.kind] })), ...p.marks.map((m) => ({ at: m.at, label: m.label, color: INK.action }))]
+    .map((l) => `<span class="amark" style="left:${l.at[0] * 100}%;top:${l.at[1] * 100}%;color:${l.color}">${esc(l.label)}</span>`).join("");
+  return `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${lines}${marks}${pend}</svg>${labels}`;
+}
+function renderPrevis() {
+  const P = S.previs;
+  if ($("#pv_project") && !$("#pv_project").value) $("#pv_project").value = P.project;
+  if ($("#pv_title") && document.activeElement !== $("#pv_title")) $("#pv_title").value = P.title ?? "";
+  if ($("#pv_notes") && document.activeElement !== $("#pv_notes")) $("#pv_notes").value = P.notes ?? "";
+  $("#pv_panels").innerHTML = P.panels.map((p, i) => `<div class="card scene pvp" data-pi="${i}"><div class="no">${String(i + 1).padStart(2, "0")}</div>
+      <div class="slots">${slotHtml(`sbimg:${i}`, i, p.image, "Panel picture (optional)")}</div>
+      <div class="grid2"><div><label class="f">Shot</label><input type="text" data-pk="shot" value="${esc(p.shot)}" placeholder="low angle"></div><div><label class="f">Camera move</label><input type="text" data-pk="camera" value="${esc(p.camera)}" placeholder="tilt up"></div></div>
+      <div class="grid3"><div><label class="f">What happens</label><input type="text" data-pk="action" value="${esc(p.action)}" placeholder="She lets go; the lantern rises"></div><div><label class="f">Seconds</label><input type="number" min="1" max="15" step="0.5" data-pk="seconds" value="${p.seconds ?? ""}"></div><div></div></div>
+      ${p.image?.path ? `<div class="annot" data-annot="${i}"><img src="${media(p.image.path)}" alt="Panel ${i + 1}">${annotSvg(p, i)}</div>
+      <p class="empty" style="margin-top:6px">${p.arrows.length} arrow(s), ${p.marks.length} mark(s)${pvPending?.i === i ? " · now click where the arrow ends" : ""}</p>` : ""}
+      <div class="bar">${p.arrows.length || p.marks.length ? `<button class="btn small ghost" data-pvact="undo">Undo last mark</button>` : ""}<button class="btn small ghost" data-pvact="up">↑</button><button class="btn small ghost" data-pvact="down">↓</button><button class="btn small ghost" data-pvact="del">Delete</button></div></div>`).join("");
+  if ($("#pb_dur") && document.activeElement !== $("#pb_dur")) $("#pb_dur").value = P.duration;
+  if ($("#pb_preset")) $("#pb_preset").value = P.preset;
+  if ($("#pb_spec") && !P.spec) P.spec = presetSpec(P.preset, P.duration);
+  if ($("#pb_spec") && document.activeElement !== $("#pb_spec")) $("#pb_spec").value = P.spec;
+}
+document.addEventListener("input", (e) => {
+  const k = e.target.dataset.pk; if (!k) return;
+  const i = +e.target.closest("[data-pi]").dataset.pi;
+  S.previs.panels[i][k] = k === "seconds" ? (e.target.value === "" ? undefined : +e.target.value) : e.target.value;
+  save();
+});
+for (const [id, key] of [["pv_project", "project"], ["pv_title", "title"], ["pv_notes", "notes"]]) $("#" + id).addEventListener("input", (e) => { S.previs[key] = e.target.value; save(); });
+$("#pv_add").onclick = () => { S.previs.panels.push(pblank()); save(); renderPrevis(); };
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pvact]"); if (!b) return;
+  const i = +b.closest("[data-pi]").dataset.pi, L = S.previs.panels, p = L[i];
+  if (b.dataset.pvact === "undo") { const last = [...p.arrows.map((a) => ["a", a]), ...p.marks.map((m) => ["m", m])].pop(); if (last) (last[0] === "a" ? p.arrows : p.marks).pop(); }
+  if (b.dataset.pvact === "del") L.length > 1 ? L.splice(i, 1) : (L[0] = pblank());
+  if (b.dataset.pvact === "up" && i > 0) [L[i - 1], L[i]] = [L[i], L[i - 1]];
+  if (b.dataset.pvact === "down" && i < L.length - 1) [L[i + 1], L[i]] = [L[i], L[i + 1]];
+  pvPending = null; save(); renderPrevis();
+});
+document.addEventListener("click", (e) => {
+  const box = e.target.closest("[data-annot]"); if (!box) return;
+  const i = +box.dataset.annot, p = S.previs.panels[i], r = box.getBoundingClientRect();
+  const pt = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))].map((v) => +v.toFixed(3));
+  const label = $("#pv_label").value.trim() || undefined;
+  if (S.previs.tool === "mark") { p.marks.push({ at: pt, label: label ?? "here" }); $("#pv_label").value = ""; }
+  else if (pvPending?.i === i) { p.arrows.push({ kind: S.previs.tool, points: [pvPending.p, pt], label }); pvPending = null; $("#pv_label").value = ""; }
+  else pvPending = { i, p: pt };
+  save(); renderPrevis();
+});
+$("#pv_make").onclick = async () => {
+  if (!guard()) return;
+  const P = S.previs, b = $("#pv_make"); b.disabled = true; b.textContent = "Drawing…";
+  try {
+    const out = await api("storyboard", {
+      project: (P.project || "MyFilm").trim(), title: P.title?.trim() || undefined, aspect: P.aspect,
+      notes: (P.notes ?? "").split("\n").map((x) => x.trim()).filter(Boolean),
+      panels: P.panels.map((p) => ({ image: p.image?.path, shot: p.shot || undefined, camera: p.camera || undefined, action: p.action || undefined, seconds: p.seconds || undefined, arrows: p.arrows.length ? p.arrows : undefined, marks: p.marks.length ? p.marks : undefined })),
+    });
+    P.lastBoard = out; save();
+    $("#pv_out").innerHTML = `<img src="${media(out.output)}&t=${Date.now()}" alt="Storyboard">
+      <p class="empty" style="margin-top:8px">${esc(out.output)} · ${out.panels} panel(s)</p>
+      <label class="f">What to tell Flow (added to the shot's prompt)</label><pre class="camtext">${esc(out.prompt_clause)}</pre>
+      <div class="rowbtns"><button class="btn small" id="pv_use">Use in Shots</button></div>`;
+    $("#pv_use").onclick = () => {
+      const secs = P.panels.reduce((n, p) => n + (p.seconds || 0), 0);
+      S.shots.scenes.push({ ...blank(), prompt: `Describe the real characters, place, light and sound here. ${out.prompt_clause}`, refs: [{ path: out.output, name: "storyboard" }], cuts: out.panels > 1 });
+      if (secs) { const opts = durations(); S.shots.duration = opts.find((d) => d >= secs) ?? opts[opts.length - 1]; }
+      save(); showTab("shots"); renderAll(); toast("Added as a new shot. Describe the real look, then check and roll.");
+    };
+  } catch (err) { $("#pv_out").innerHTML = `<p class="empty" style="color:var(--bad)">${esc(err.message)}</p>`; }
+  b.disabled = false; b.textContent = "Make storyboard";
+};
+
+/* ---------- previs: blocking ---------- */
+function presetSpec(name, D) {
+  const r = (n) => +n.toFixed(2);
+  const presets = {
+    runner: { actors: [
+        { name: "runner", shape: "person", color: "#f2ede2", keys: [{ t: 0, at: [0, 0, 0] }, { t: D, at: [0, 0, r(-3 * D)] }] },
+        { name: "bench", shape: "box", size: [1.8, 0.5, 0.5], color: "#8a6f55", keys: [{ t: 0, at: [2.6, 0, r(-0.75 * D)] }] },
+        { name: "lamp", shape: "cylinder", size: [0.15, 4, 0.15], color: "#3a3a3a", keys: [{ t: 0, at: [-2.6, 0, r(-1.6 * D)] }] },
+        { name: "railing", shape: "box", size: [0.2, 1.1, 60], color: "#6f7a80", keys: [{ t: 0, at: [-3.3, 0, -20] }] },
+      ], camera: { keys: [
+        { t: 0, at: [0.5, 15, 3], look: [0, 0, -1], lens: 24 },
+        { t: r(D * 0.375), at: [0.3, 1.3, r(-1.125 * D + 4.5)], look: [0, 1.2, r(-1.125 * D - 3)], lens: 35 },
+        { t: r(D * 0.69), at: [3.6, 1.1, r(-2.07 * D)], look: [0, 1.2, r(-2.07 * D)], lens: 35 },
+        { t: D, at: [2.6, 1.5, r(-3 * D - 4.5)], look: [0, 1.3, r(-3 * D)], lens: 50 },
+      ], handheld: 0.15 } },
+    orbit: { actors: [{ name: "person", shape: "person", color: "#f2ede2", keys: [{ t: 0, at: [0, 0, 0], face: 0 }] }],
+      camera: { keys: [-70, 0, 70, 140].map((deg, k) => ({ t: r((D * k) / 3), at: [r(3 * Math.sin((deg * Math.PI) / 180)), 1.6, r(3 * Math.cos((deg * Math.PI) / 180))], look: [0, 1.4, 0], lens: 35 })) } },
+    crane: { actors: [{ name: "walker", shape: "person", color: "#f2ede2", keys: [{ t: 0, at: [0, 0, 0] }, { t: D, at: [0, 0, -3] }] }, { name: "doorway", shape: "wall", size: [3, 3, 0.3], color: "#7a6a5a", keys: [{ t: 0, at: [0, 0, -6] }] }],
+      camera: { keys: [{ t: 0, at: [0, 0.6, 2.2], look: [0, 1.2, 0], lens: 28 }, { t: D, at: [0, 9, 6], look: [0, 0, -3], lens: 24 }] } },
+    carpass: { actors: [{ name: "car", shape: "car", color: "#9a3b3b", keys: [{ t: 0, at: [-25, 0, -6] }, { t: D, at: [25, 0, -6] }] }],
+      camera: { keys: [{ t: 0, at: [0, 1.5, 4], look: [-12, 1, -6], lens: 35 }, { t: r(D / 2), at: [0, 1.5, 4], look: [0, 1, -6], lens: 35 }, { t: D, at: [0, 1.5, 4], look: [12, 1, -6], lens: 35 }] } },
+  };
+  return JSON.stringify(presets[name] ?? presets.runner, null, 1);
+}
+$("#pb_preset").onchange = (e) => { S.previs.preset = e.target.value; S.previs.spec = presetSpec(S.previs.preset, S.previs.duration); save(); renderPrevis(); };
+$("#pb_dur").oninput = (e) => { S.previs.duration = Math.min(15, Math.max(1, +e.target.value || 8)); save(); };
+$("#pb_spec").oninput = (e) => { S.previs.spec = e.target.value; save(); };
+$("#pb_reset").onclick = () => { S.previs.spec = presetSpec(S.previs.preset, S.previs.duration); save(); renderPrevis(); };
+$("#pb_render").onclick = async () => {
+  if (!guard()) return;
+  const P = S.previs; let spec;
+  try { spec = JSON.parse(P.spec); } catch (err) { return toast(`The scene is not valid JSON: ${err.message}`, true); }
+  const b = $("#pb_render"); b.disabled = true; b.textContent = "Rendering… (about 20 s)";
+  try {
+    const out = await api("blocking", { project: (P.project || "MyFilm").trim(), duration: P.duration, aspect: P.baspect, ...spec });
+    $("#pb_out").innerHTML = `<video controls playsinline loop src="${media(out.output)}&t=${Date.now()}"></video><img src="${media(out.contact_sheet)}&t=${Date.now()}" alt="Eight frames across the rehearsal">
+      <label class="f">The camera move in words (goes into the shot's prompt)</label><pre class="camtext">${esc(out.camera_text)}</pre>
+      <div class="rowbtns"><button class="btn small" id="pb_use">Use in Shots</button></div>`;
+    $("#pb_use").onclick = () => {
+      S.shots.scenes.push({ ...blank(), prompt: `Describe the real look here: who and where, the light, the sound, and what each stand-in really is. Say which way each person faces the camera at the start and at the end. ${out.camera_text}`, vref: { path: out.output, name: out.output.split(/[\\/]/).pop(), use: "blocking" } });
+      save(); showTab("shots"); renderAll(); toast("Added as a new shot. Describe the real look, then check and roll.");
+    };
+  } catch (err) { $("#pb_out").innerHTML = `<p class="empty" style="color:var(--bad)">${esc(err.message)}</p>`; }
+  b.disabled = false; b.textContent = "Render rehearsal";
+};
+
+/* ---------- finish ---------- */
+let PLAT = { platforms: [{ id: "tiktok", label: "TikTok" }, { id: "reels", label: "Instagram Reels" }, { id: "shorts", label: "YouTube Shorts" }], looks: ["none"] };
+function renderFinish() {
+  const F = S.finish;
+  const v = $('[data-slot="fin:video"]'); if (v) v.outerHTML = slotHtml("fin:video", 0, F.video, "The film to work on");
+  const m = $('[data-slot="fin:match"]'); if (m) m.outerHTML = slotHtml("fin:match", 0, F.match, "A clip or still to match");
+  const mu = $('[data-slot="fin:music"]'); if (mu) mu.outerHTML = slotHtml("fin:music", 0, F.music, "Music track");
+  $("#fi_look").innerHTML = PLAT.looks.map((l) => `<option value="${l}" ${l === F.look ? "selected" : ""}>${l.replace(/_/g, " ")}</option>`).join("");
+  $("#fi_str").value = F.strength; $("#fi_strOut").textContent = F.strength + "%";
+  $("#fi_auto").checked = F.auto; $("#fi_fillers").checked = F.fillers; $("#fi_trim").checked = F.trim; $("#fi_fit").value = F.fit;
+  $("#fi_plats").innerHTML = PLAT.platforms.map((p) => `<label class="check" style="margin:0"><input type="checkbox" data-plat="${p.id}" ${F.platforms.includes(p.id) ? "checked" : ""}>${esc(p.label)}</label>`).join("");
+  $("#fi_broll").innerHTML = F.broll.map((r, j) => `<div class="grid2" style="align-items:end"><div class="slots">${slotHtml(`fin:broll:${j}`, j, r.clip, "Cutaway clip")}</div><div><label class="f">Lands on the words</label><input type="text" data-bk="${j}" value="${esc(r.keywords)}" placeholder="coffee, mug"></div></div>`).join("");
+}
+const finVideo = () => { if (!S.finish.video?.path) { toast("Pick the video first.", true); return null; } return S.finish.video.path; };
+const useBtn = (path) => `<div class="rowbtns"><button type="button" class="btn small ghost" data-fiuse="${esc(path)}">Use this as the video</button></div>`;
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-fiuse]"); if (!b) return; S.finish.video = { path: b.dataset.fiuse, name: b.dataset.fiuse.split(/[\\/]/).pop() }; save(); renderFinish(); toast("That is now the video."); });
+document.addEventListener("input", (e) => { const j = e.target.dataset.bk; if (j === undefined) return; S.finish.broll[+j].keywords = e.target.value; save(); });
+document.addEventListener("change", (e) => { const id = e.target.dataset.plat; if (!id) return; const L = S.finish.platforms; e.target.checked ? L.includes(id) || L.push(id) : L.splice(L.indexOf(id), 1); save(); });
+$("#fi_pathgo").onclick = () => { const p = $("#fi_path").value.trim(); if (!p) return; S.finish.video = { path: p, name: p.split(/[\\/]/).pop() }; save(); renderFinish(); };
+$("#fi_look").onchange = (e) => { S.finish.look = e.target.value; save(); };
+$("#fi_str").oninput = (e) => { S.finish.strength = +e.target.value; $("#fi_strOut").textContent = e.target.value + "%"; save(); };
+for (const [id, key] of [["fi_auto", "auto"], ["fi_fillers", "fillers"], ["fi_trim", "trim"]]) $("#" + id).onchange = (e) => { S.finish[key] = e.target.checked; save(); };
+$("#fi_fit").onchange = (e) => { S.finish.fit = e.target.value; save(); };
+$("#fi_brollAdd").onclick = () => { S.finish.broll.push({ clip: null, keywords: "" }); save(); renderFinish(); };
+async function finRun(btnId, outId, label, work) {
+  if (!guard()) return;
+  const b = $("#" + btnId), was = b.textContent; b.disabled = true; b.textContent = label;
+  try { $("#" + outId).innerHTML = await work(); loadGallery(); } catch (err) { $("#" + outId).innerHTML = `<p class="empty" style="color:var(--bad)">${esc(err.message)}</p>`; }
+  b.disabled = false; b.textContent = was;
+}
+const vid = (path) => `<video controls playsinline src="${media(path)}&t=${Date.now()}"></video><p class="empty" style="margin-top:6px">${esc(path)}</p>`;
+$("#fi_grade").onclick = () => { const v = finVideo(); if (!v) return; const F = S.finish; finRun("fi_grade", "fi_gradeOut", "Grading…", async () => {
+  const o = await api("grade", { video: v, look: F.look, strength: F.strength / 100, auto_correct: F.auto, match_to: F.match?.path });
+  return vid(o.output) + `<p class="empty">${o.applied.map(esc).join("<br>")}</p>` + useBtn(o.output); }); };
+const cutRun = (dry) => { const v = finVideo(); if (!v) return; finRun(dry ? "fi_dry" : "fi_cut", "fi_cutOut", dry ? "Listening…" : "Cutting…", async () => {
+  const o = await api("autocut", { video: v, remove: S.finish.fillers ? ["silences", "fillers"] : ["silences"], dry_run: dry });
+  const sum = `<p class="empty">${o.cuts.length} cut(s): ${o.before.toFixed(1)} s → ${o.after.toFixed(1)} s (${o.removed_seconds.toFixed(1)} s removed)</p>`;
+  return (o.output ? vid(o.output) : "") + sum + (o.output ? useBtn(o.output) : ""); }); };
+$("#fi_dry").onclick = () => cutRun(true);
+$("#fi_cut").onclick = () => cutRun(false);
+$("#fi_brollGo").onclick = () => { const v = finVideo(); if (!v) return; const rows = S.finish.broll.filter((r) => r.clip?.path); if (!rows.length) return toast("Add a cutaway clip first.", true);
+  finRun("fi_brollGo", "fi_brollOut", "Cutting away…", async () => {
+    const o = await api("broll", { video: v, broll: rows.map((r) => ({ clip: r.clip.path, keywords: r.keywords.split(",").map((k) => k.trim()).filter(Boolean) })) });
+    return vid(o.output) + `<p class="empty">${o.placed.length} placed${o.not_placed.length ? `, ${o.not_placed.length} not: ${o.not_placed.map((n) => esc(n.reason)).join("; ")}` : ""}</p>` + useBtn(o.output); }); };
+$("#fi_music").onclick = () => { const v = finVideo(); if (!v) return; if (!S.finish.music?.path) return toast("Pick the music first.", true);
+  finRun("fi_music", "fi_musicOut", "Fitting…", async () => {
+    const o = await api("music_fit", { music: S.finish.music.path, video: v, ending: S.finish.ending });
+    return `<audio controls src="${media(o.output)}&t=${Date.now()}"></audio><p class="empty">${o.seconds.toFixed(1)} s · ${esc(String(o.plan ?? ""))}</p><div class="rowbtns"><button type="button" class="btn small ghost" id="fi_musicCut">Use as the music in Cut</button></div>`; });
+  setTimeout(() => { const b = $("#fi_musicCut"); if (b) b.onclick = () => { const a = $("#fi_musicOut audio"); const path = decodeURIComponent(a.src.split("path=")[1].split("&")[0]); S.cut.music = { path, name: path.split(/[\\/]/).pop() }; save(); renderAll(); toast("Set as the music in the Cut tab."); }; }, 0); };
+const verdictHtml = (q) => `<p style="margin-top:10px"><span class="verdict ${q.verdict}">${q.verdict}</span> ${esc(q.summary ?? "")}</p>${(q.checks ?? q.issues ?? []).filter((c) => c.status !== "PASS").map((c) => `<div class="empty">• <b>${esc(c.status)}</b> ${esc((c.id ?? "").replace(/_/g, " "))}: ${esc(c.message ?? "")}${c.fix ? ` — ${esc(c.fix)}` : ""}</div>`).join("")}`;
+$("#fi_qc").onclick = () => { const v = finVideo(); if (!v) return; const plat = S.finish.platforms[0];
+  finRun("fi_qc", "fi_qcOut", "Checking…", async () => {
+    const q = await api("qc", { video: v, platform: plat });
+    return verdictHtml(q) + (q.safe_zone_sheet ? `<img src="${media(q.safe_zone_sheet)}&t=${Date.now()}" alt="Safe zones">` : q.contact_sheet ? `<img src="${media(q.contact_sheet)}&t=${Date.now()}" alt="Contact sheet">` : ""); }); };
+$("#fi_deliver").onclick = () => { const v = finVideo(); if (!v) return; const F = S.finish; if (!F.platforms.length) return toast("Tick at least one platform.", true);
+  finRun("fi_deliver", "fi_qcOut", "Making versions…", async () => {
+    const o = await api("deliver", { video: v, platforms: F.platforms, fit: F.fit, trim_to_limit: F.trim });
+    return o.outputs.map((d) => `<h3 style="margin-top:14px">${esc(d.label)} · ${d.width}x${d.height} · ${d.duration.toFixed(1)} s · ${d.size_mb.toFixed(1)} MB</h3>${vid(d.file)}${verdictHtml(d.qc)}`).join("") + (o.notes?.length ? `<p class="empty">${o.notes.map(esc).join("<br>")}</p>` : ""); }); };
+
+/* ---------- Claude: the panel <-> assistant thread ---------- */
+let ASK = { messages: [], timer: null };
+function renderAsk() {
+  const host = $("#askThread"); if (!host) return;
+  const list = ASK.messages.slice(-30);
+  if (!list.length) return;
+  // Redraw only when something changed: a redraw every poll closed an opened prompt and moved the buttons under the cursor.
+  const sig = list.map((m) => m.id + m.status).join("|");
+  if (sig === ASK.sig) return;
+  ASK.sig = sig;
+  const atBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 40;
+  host.innerHTML = list.map((m) => {
+    const when = new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (m.from === "panel") {
+      const where = m.context?.scene ? ` · ${m.context.tab} ${m.context.scene}` : "";
+      return `<div class="msg"><small>You · ${m.kind}${where} · ${when}${m.status === "open" ? " · waiting for Claude" : ""}</small>${esc(m.text)}</div>`;
+    }
+    const p = m.proposal;
+    const prop = p ? `<div class="empty" style="margin-top:6px">${p.scenes.length} prompt(s) for ${p.tab === "shots" ? "Shots" : "Frames"} (${p.mode === "update" ? `rewrites ${p.scenes.map((x) => x.index).filter(Boolean).join(", ")}` : p.mode === "append" ? "added at the end" : "replaces the list"})</div>
+      ${p.scenes.map((x) => `<details><summary>${x.index ? `#${x.index}` : "new"}: ${esc(x.prompt.slice(0, 60))}…</summary><p>${esc(x.prompt)}</p></details>`).join("")}
+      ${m.status === "open" ? `<div class="rowbtns"><button class="btn small" data-apply="${m.id}">Apply</button><button class="btn small ghost" data-dismiss="${m.id}">Dismiss</button></div>` : `<div class="empty">${m.status === "applied" ? "Applied" : "Dismissed"}</div>`}` : "";
+    return `<div class="msg cl"><small>Claude · ${when}</small>${esc(m.text)}${prop}</div>`;
+  }).join("");
+  if (atBottom) host.scrollTop = host.scrollHeight;
+}
+// The loop polls every 4 s; pollAsk(true) is a one-off refresh (after sending) that leaves the loop running.
+async function pollAsk(once) {
+  if (!LIVE) return;
+  if (!once) clearTimeout(ASK.timer);
+  try { const r = await api("panel_messages", {}); ASK.messages = r.messages; renderAsk(); } catch {}
+  if (!once) ASK.timer = setTimeout(() => pollAsk(), 4000);
+}
+$("#askSend").onclick = async () => {
+  if (!guard()) return;
+  const text = $("#askText").value.trim(); if (!text) return;
+  try {
+    await api("panel_post", { kind: $("#askKind").value, text, context: { tab: S.tab, project: S[S.tab]?.project, shots: S.shots.scenes.map((x, i) => ({ scene: i + 1, prompt: x.prompt })).filter((x) => x.prompt.trim()).slice(0, 20) } });
+    $("#askText").value = ""; pollAsk(true); toast("Sent to Claude.");
+  } catch (err) { toast(err.message, true); }
+};
+document.addEventListener("click", async (e) => {
+  const a = e.target.closest("[data-apply]"), d = e.target.closest("[data-dismiss]");
+  if (!a && !d) return;
+  const id = (a ?? d).dataset[a ? "apply" : "dismiss"];
+  const m = ASK.messages.find((x) => x.id === id); if (!m) return;
+  if (a) {
+    const p = m.proposal, L = S[p.tab].scenes;
+    const made = (x) => ({ ...blank(), prompt: x.prompt, technique: x.technique || "" });
+    if (p.mode === "replace") S[p.tab].scenes = p.scenes.map(made);
+    else if (p.mode === "append") L.push(...p.scenes.map(made));
+    else for (const x of p.scenes) { const i = (x.index ?? L.length + 1) - 1; if (L[i]) { L[i].prompt = x.prompt; if (x.technique) L[i].technique = x.technique; } else L.push(made(x)); }
+    save(); showTab(p.tab); renderAll(); toast("Applied. Nothing is spent until you roll.");
+  }
+  try { await api("panel_mark", { id, status: a ? "applied" : "dismissed" }); } catch {}
+  pollAsk(true);
+});
+
 /* ---------- boot ---------- */
 function renderAll() {
   for (const [id, val] of [["f_project", S.frames.project], ["s_project", S.shots.project], ["n_project", S.narrate.project], ["c_project", S.cut.project], ["e_project", S.cut.project], ["l_project", S.cut.project]]) if ($("#" + id) && !$("#" + id).value) $("#" + id).value = val;
@@ -1225,7 +1718,7 @@ function renderAll() {
   if (mus) mus.outerHTML = slotHtml("music", 0, S.cut.music, "Music track");
   if (vo) vo.outerHTML = slotHtml("voiceover", 0, S.cut.voiceover, "Narration");
   $("#c_hold").checked = S.cut.hold;
-  renderClips(); renderCaptions();
+  renderClips(); renderCaptions(); renderPrevis(); renderFinish();
   if ($("#n_style")) $("#n_style").value = S.narrate.style ?? "";
   estimate(); save();
 }
@@ -1245,6 +1738,8 @@ for (const [id, path] of [["f_project", "frames"], ["s_project", "shots"], ["n_p
     renderAll(); showTab(S.tab); return;
   }
   try { [TECH, VOICES] = await Promise.all([api("techniques"), api("voices")]); } catch { VOICES = { kokoro: [], gemini: [] }; }
+  try { PLAT = await api("platforms"); } catch {}
+  pollAsk();
   applyPlace(VOICES.place);
   loadCast().then((c) => { CAST = c; renderCast(); }).catch(() => {});
   renderAll(); showTab(hashTab() ?? S.tab); poll(true); loadGallery();

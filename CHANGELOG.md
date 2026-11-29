@@ -3,6 +3,30 @@
 All notable changes to this fork of flow-mcp. The original project is
 [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork's line starts after its 0.3.0.
 
+## Unreleased
+
+### Added
+- **Panel ↔ Claude.** The Studio panel and the assistant talk to each other:
+  - **From the panel:** an **Ask Claude** button on every shot and frame, and a **Claude** box in the side column for suggestions and questions.
+  - **New MCP tools:** `flow_panel_inbox` and `flow_panel_reply`. A reply can carry a proposal of scene prompts, which the panel applies with one click.
+  - **Shared thread:** one file under `~/.flow-mcp/panel/` that every flow-mcp process shares, published as the resource `flow://panel/inbox` with update notifications.
+  - **`scripts/panel-watch.mjs`:** `--hook` for a Claude Code hook (wired in `.claude/settings.json` on UserPromptSubmit and SessionStart), and `--watch` for a live watcher.
+- **Panel: Previs tab.**
+  - Storyboard builder: panel pictures; arrows and marks drawn by clicking on the picture; shot, camera, seconds, action and notes.
+  - Blocking rehearsal: four presets and an editable scene.
+  - Both have "Use in Shots".
+- **Panel: Finish tab.** Grade, tighten a talking take, cutaways, fit music, check for a platform, and make platform versions. Results chain into the next step.
+- **Panel: Shots.**
+  - A video reference per shot (use, from, to).
+  - A "several shots" switch.
+  - **Check prompts · free**, with advice and the exact prompt on each card.
+  - Rolling runs the check first and names the advice in the confirmation.
+  - The credit estimate follows a video reference's length.
+
+### Changed
+- **Finishing tools in the panel.** The six tools' input schemas live in `core.ts`, so the panel's API serves them too. Also added: a `platforms` method (platform list and grade looks).
+- **No HTTP request timeout.** The panel server no longer times out long requests (deliveries and rehearsals can take minutes).
+
 ## 0.4.0 - 2026-11-29
 
 The fork's first release:

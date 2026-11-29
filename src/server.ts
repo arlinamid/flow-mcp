@@ -154,6 +154,9 @@ export async function startServer(core: Core): Promise<ServerRole> {
     }
   });
 
+  // A delivery or a blocking render can take minutes; Node's default 5-minute request timeout would cut the panel off
+  // mid-render while the work carries on.
+  server.requestTimeout = 0;
   const listening = await new Promise<boolean>((ok) => {
     server.once("error", () => ok(false));
     server.listen(PORT, "127.0.0.1", () => ok(true));

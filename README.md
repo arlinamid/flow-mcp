@@ -184,12 +184,24 @@ npm run studio     # opens the panel at its own link
 
 or double-click **Flow Studio.command** (Mac) or **Flow Studio.cmd** (Windows).
 
-Eight tabs, in the order you would use them:
+Ten tabs, in the order you would use them:
 
 - **Cast**: reusable characters. Create them, edit them in place, or build one from a picture.
 - **Frames**: free stills, with *match previous frame* to keep a set on-model.
-- **Shots**: paid clips, with first/last frames, chaining, a live credit estimate, and a card that
-  continues a finished clip from its own last frame.
+- **Previs**: plan a shot for free.
+  - Storyboard: add panel pictures, then click on a picture to draw red action arrows, blue camera arrows and labelled marks. Each panel gets its shot, camera move, length and action.
+  - Blocking rehearsal: start from a preset (a one-take with a runner, an orbit, a crane up, a car pass), edit the stand-ins and camera keys, and render it.
+
+  Both have **Use in Shots**, which adds a shot carrying the sheet or the rehearsal and the words that tell Flow how to read it.
+- **Shots**: paid clips, with:
+  - first/last frames and chaining;
+  - a **video reference** per shot: redo part of a video, or copy its motion, camera move or blocking, with from/to seconds;
+  - a "several shots" switch for storyboards;
+  - **Check prompts · free**, which shows the exact prompt and what to fix on each card;
+  - a live credit estimate;
+  - a card that continues a finished clip from its own last frame.
+
+  Rolling runs the prompt check first and names any advice in the confirmation.
 - **Voice**: free narration with Kokoro (the default: 28 voices, runs on your computer, no key) or Google's
   voices. Your saved narrations are listed
   here to play or delete, and there's a field for your Google AI Studio key (checked with Google, stored
@@ -205,8 +217,25 @@ Eight tabs, in the order you would use them:
   highlight colour, and see it on a real frame of your video before anything is made. Fix any misheard
   word in the text box and it keeps its timing; press Enter to start a new caption. Saves `<name>-captions.mp4` plus an `.srt` for YouTube.
   Everything happens on your computer; nothing is uploaded.
+- **Finish**: everything runs on your computer.
+  - Grade: a look at a strength, auto-correction, or matching another clip's colour.
+  - Tighten a talking take: dead air and filler words.
+  - Cutaways (B-roll) on spoken words.
+  - Fit music to the film.
+  - Check a film for a platform: verdict, fixes, safe-zone sheet.
+  - Make platform versions.
+
+  Each result can become the video for the next step.
 - **Library**: everything in your Flow project. Download it again for free (a scene comes down as one
   finished film, not loose clips), or move it to Flow's Trash.
+
+**Talk to Claude from the panel.** The side column has a **Claude** box, and every shot and frame has an **Ask Claude** button that sends its prompt and settings.
+- **Asking:** ask for a better prompt, suggest a change, or ask a question.
+- **Answering:** Claude reads these with `flow_panel_inbox` and answers with `flow_panel_reply`. The answer appears in the box, often with proposed prompts and an **Apply** button that writes them into Shots or Frames. Applying spends nothing; you still press Roll.
+- **How Claude notices:**
+  - In Claude Code, a project hook (`.claude/settings.json`) runs `scripts/panel-watch.mjs --hook` on each message and at session start, so open panel requests reach Claude without you mentioning them.
+  - `node scripts/panel-watch.mjs --watch` prints each new panel message as it arrives, for a live watcher.
+  - Apps that subscribe to MCP resources are notified through `flow://panel/inbox`.
 
 A progress monitor and a gallery of your saved work sit alongside. The gallery shows stills or clips
 on the tabs that use them. On a wide screen, each side scrolls on its own. Two kinds of delete, clearly
@@ -258,6 +287,8 @@ VS Code Copilot and others) find them on their own; in other apps the assistant 
 | `flow_characters` | List the project's characters |
 | `flow_prompt_check` | Free pre-flight for `flow_generate` scenes: the exact prompt Flow will get and advice (line too long for the clip, no sound described, crowds, references without a job, a blocking prompt without camera words...) |
 | `flow_storyboard` | Free, local: a numbered storyboard sheet (shot labels, red action and blue camera arrows, legend, notes) or one annotated still, plus the prompt sentence that tells the model how to read it |
+| `flow_panel_inbox` | Requests from the Studio panel (prompt help with the scene's prompt and settings, suggestions, questions), plus the latest exchange |
+| `flow_panel_reply` | Answer in the Studio panel, or push a message unasked; a `proposal` of scene prompts gets an Apply button there |
 | `flow_blocking` | Free, local: a rough 3D rehearsal of a shot (three.js stand-ins and a keyframed camera) as an mp4 with a contact sheet and `camera_text`, the camera move in words, for `reference_videos` with `use: "blocking"` |
 | `flow_techniques` | 49 film-technique prompt presets (camera moves, product shots, transitions, effects, image commands); pass an id as a scene's `technique` |
 | `flow_narrate` | Free narration audio, any length: `kokoro` (the default, a voice that runs on your computer, 28 voices and a `speed`), or `gemini` (Google AI Studio text-to-speech, with the same voices Flow has, plus a `style` note; falls back to Kokoro when the daily limit is used up) |

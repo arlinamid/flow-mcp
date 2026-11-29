@@ -1003,3 +1003,35 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
   to her right side in profile -> front three-quarter, face to camera), no cuts, 162 s. Recipe confirmed: rehearsal +
   camera_text + facing sentence + full look. Clips: scratchpad nb/out/RunnerBlocking/scene-01 (mirrored), scene-02 (right).
 - describeCamera: a capitalised actor name is used as a name ("Mara"), others get "the" ("the runner").
+
+## Studio panel: new tools + Claude in the panel (2026-11-29/30, the user's call)
+
+- core.ts now holds the input shapes of qc, deliver, grade, autocut, broll, music_fit (moved from index.ts; the MCP
+  tools use shapes.x) and caller-side methods for them (qcHere...), plus `platforms` (ids, labels, sizes, grade looks),
+  so the panel's generic /api/<method> serves them. server.ts sets requestTimeout = 0 for long renders.
+- PANEL <-> ASSISTANT (src/panel.ts): one JSON thread in <HOME>/panel/messages.json (atomic writes, last 200), shared by
+  every process. Panel: panel_post (help|suggestion|ask + context: tab, scene, prompt, settings, references,
+  video reference, advice), panel_messages (poll every 4 s), panel_mark (applied|dismissed). Assistant: MCP tools
+  flow_panel_inbox and flow_panel_reply (reply_to + text + optional proposal {tab shots|frames, mode
+  update|append|replace, scenes [{index, prompt, technique}]}). Resource flow://panel/inbox; index.ts watches PANEL_DIR
+  and sends resources/updated to every live server (best effort).
+- scripts/panel-watch.mjs: --hook prints open requests (nothing when none, always exit 0) - wired as a project hook in
+  .claude/settings.json on SessionStart and UserPromptSubmit with "$CLAUDE_PROJECT_DIR"; --watch prints one line per new
+  panel message (for Monitor or a terminal). Pipe-tested; the hook fires from the next message/session.
+- Panel UI: Previs tab (storyboard builder with click-to-draw arrows and marks; blocking presets runner/orbit/crane/
+  carpass + editable JSON; both "Use in Shots"), Finish tab (grade, autocut dry/cut, B-roll rows, music fit, QC for the
+  first ticked platform, deliver), Shots: per-shot video reference (slot sources Upload / From Flow videos / My films;
+  use, from, to via data-vk), "several shots" (cuts), Check prompts (prompt_check; advice + exact prompt on the card),
+  Roll runs the check and names advice in its confirm; sceneLength() follows the trim end (or the span for a local cut).
+  Claude box in the side column (thread, Apply/Dismiss on proposals, Ask Claude per scene).
+- Bugs found while testing in the browser pane: pollAsk(true) cancelled the 4 s poll loop (fixed: one-off refreshes
+  leave it alone); redrawing the thread every poll made buttons stale and closed opened prompts (fixed: redraw only when
+  ids/statuses change); QC checks use `id` + `message`. Two arrow clicks sent in one batch: the second was lost to the
+  re-render - real clicks are fine. Navigating to the same URL with only a new #hash does NOT reload the page (stale JS);
+  use location.reload().
+- Verified in the browser pane against an isolated server (port 8799, scratch HOME/OUTPUT, Flow calls stubbed):
+  storyboard from a My stills picture with two drawn arrows -> Make storyboard -> Use in Shots; Check prompts; Ask
+  Claude -> hook output -> flow_panel_inbox/flow_panel_reply over MCP (35 tools, resource listed) -> Apply rewrote shot 2
+  and kept its reference; blocking preset rendered with camera_text -> Use in Shots (video reference "blocking"); Finish
+  QC on a real clip (verdict, fixes, safe-zone sheet); no sideways overflow at phone width. Not tried from the panel:
+  grade, autocut, B-roll, music fit, deliver (their tools are tested on their own), and a real Roll.

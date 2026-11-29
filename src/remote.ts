@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { captionPreviewHere, captionSetupHere, captionsHere, narrateHere, presenterHere, promptCheckHere, blockingHere, storyboardHere, transcribeHere, voicesHere, type Core } from "./core.js";
+import { panelInbox, panelMark, panelMessages, panelPost, panelReply } from "./panel.js";
+import { captionPreviewHere, captionSetupHere, captionsHere, narrateHere, presenterHere, promptCheckHere, blockingHere, storyboardHere, qcHere, deliverHere, gradeHere, autocutHere, brollHere, musicFitHere, platformsHere, transcribeHere, voicesHere, type Core } from "./core.js";
 import { PORT, TOKEN_FILE } from "./server.js";
 
 // Used when another flow-mcp process (Studio or a second Claude client) already owns the Flow tab and queue.
@@ -27,6 +28,19 @@ export class RemoteCore implements Core {
   // Run here, not in the owner: they never touch Chrome, and the owner may be running older code.
   voices = voicesHere;
   prompt_check = promptCheckHere;
+  qc = qcHere;
+  deliver = deliverHere;
+  grade = gradeHere;
+  autocut = autocutHere;
+  broll = brollHere;
+  music_fit = musicFitHere;
+  platforms = platformsHere;
+  // The thread is a file every process shares, so a client needs no round trip to the owner.
+  panel_post = async (a: Parameters<Core["panel_post"]>[0]) => panelPost(a);
+  panel_messages = async (a: Parameters<Core["panel_messages"]>[0]) => panelMessages(a);
+  panel_inbox = async (a: Parameters<Core["panel_inbox"]>[0]) => panelInbox(a);
+  panel_reply = async (a: Parameters<Core["panel_reply"]>[0]) => panelReply(a);
+  panel_mark = async (a: Parameters<Core["panel_mark"]>[0]) => panelMark(a);
   blocking = blockingHere;
   storyboard = storyboardHere;
   narrate = narrateHere;

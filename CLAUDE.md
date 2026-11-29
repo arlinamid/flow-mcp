@@ -11,6 +11,21 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   `src/techniques.ts` presets · `src/playbook.ts` guidance returned by `flow_status`
 - Test: `node scripts/e2e.mjs <project> '<scenes json>'` (spends credits unless scenes are images)
 
+## MCP protocol (SDK v2, 2026-11-29)
+
+- Built on the v2 TypeScript SDK: `@modelcontextprotocol/server` (+ `@modelcontextprotocol/client` for scripts), not the
+  old `@modelcontextprotocol/sdk`. `src/index.ts` has a `buildServer()` factory handed to `serveStdio`, which serves
+  2026-07-28 clients (server/discover, per-request `_meta`, no initialize) AND 2025-era clients from the same tool list.
+  Jobs and slow-call tasks are module-level, so they outlive a connection. Input schemas are `z.object(shapes.x)`.
+- Every tool answer carries the JSON text AND `structuredContent` (lists as `{ items }`, errors as `{ error }` + isError).
+  Server info has title/description/websiteUrl and `instructions`; version comes from package.json.
+- Slow calls (`patient`) send `notifications/progress` every 10 s when the client passed a progressToken, so clients with
+  resetTimeoutOnProgress keep waiting; the still_working/task_id + flow_wait route stays for clients that do not
+  (the SDK's 2025-11 experimental Tasks API was removed in v2). Heartbeat not yet seen on a live slow call.
+- Verified with the v2 client in modes legacy, auto (-> modern) and pin 2026-07-28: 22 tools, annotations, structured
+  results, validation errors as isError. Test without Chrome: FLOW_MCP_PORT=8799 + scratch FLOW_MCP_HOME/FLOW_MCP_OUTPUT,
+  call only tools that never touch Flow (flow_techniques, flow_voices, flow_wait).
+
 ## Rules
 
 - Never guess selectors. Map them from the live page (`ariaSnapshot`, DOM dump) before writing driver code.

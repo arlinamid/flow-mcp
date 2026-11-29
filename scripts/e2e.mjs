@@ -1,13 +1,15 @@
 // Manual end-to-end check: node scripts/e2e.mjs <project> '<scenes json>'
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const [project, scenesJson] = process.argv.slice(2);
-const client = new Client({ name: "e2e", version: "0" });
+// "auto" opens with the 2026-07-28 protocol (server/discover) and falls back to the 2025 handshake.
+const client = new Client({ name: "e2e", version: "0" }, { versionNegotiation: { mode: "auto" } });
 await client.connect(new StdioClientTransport({ command: "node", args: ["dist/index.js"], env: process.env }));
 const call = async (name, args = {}) =>
-  JSON.parse((await client.callTool({ name, arguments: args }, undefined, { timeout: 960_000 })).content[0].text);
+  (await client.callTool({ name, arguments: args }, { timeout: 960_000 })).structuredContent;
 
+console.log("PROTOCOL", client.getProtocolEra());
 console.log("STATUS", JSON.stringify((await call("flow_status")).flow));
 const gen = await call("flow_generate", { project, scenes: JSON.parse(scenesJson) });
 console.log("QUEUED", gen.jobs.map((j) => j.id), gen.output_dir);

@@ -856,6 +856,22 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
   uploads shows no Videos/Uploads entries, plus a new `Create tool`. Checked with a test MCP: lengths quoted 21
   (Omni 1.2 7 s 720p), 14 (12 s 360p) and 10 (Omni 1.1 6 s) with max_credits 0, and a free image made end to end; then a 5-image agent batch (5 of 5 from the agent, in order, agent off and confirm back on Always afterwards, 0 credits) and one paid Omni 1.2 Flash clip, 3 s at 360p for 3 credits (the user's OK): 360x640, 3.0 s with sound, clean at 8 frames a second.
 
+## Browser mode: window or headless (2026-11-29, the user's call: "let it be a selectable option")
+
+- chrome.ts: preferredMode() = FLOW_MCP_HEADLESS (1/0/true/false) > <HOME>/settings.json {"browser"} > visible.
+  It only decides how Chrome STARTS: getBrowser connects to whatever Flow Chrome is running (the first headless build
+  threw "already running in visible mode" and failed every job until the window was closed by hand). runningMode()
+  reads HeadlessChrome from /json/version. restartFlowChrome(mode) remembers the open Flow page (project URL from
+  /json/list), sends CDP Browser.close, waits for the port and the profile lock, relaunches on that URL.
+- core.browser({mode}) (MCP flow_browser, Studio /api/browser, header pill): saves the choice; restarts Chrome only when
+  no job is queued or running, else says it switches when the queue is empty. An env-forced mode refuses a conflicting
+  choice with the reason. flow_status carries browser {preferred, source, running}. npm run login restarts a headless
+  Chrome as a window (refuses if the owner server's queue is busy) and reminds that the saved mode is headless.
+- Verified live on the signed-in profile (scratchpad browsertest.mjs): visible -> headless kept sign-in AND the
+  project; a free image generated + downloaded headless; a switch asked mid-job was deferred, the job finished, the
+  status showed the pending switch; back to visible with the project; env override refused; npm run login brought the
+  window back on the project. Headless says so in its user agent and we never hide it (no evasion).
+
 ## Studio tools (2026-11-29, in progress)
 
 - src/studio/: media.ts (cancellable ffmpeg with progress, probe + faststart atom check, loudnorm-JSON loudness - ffmpeg 4.2

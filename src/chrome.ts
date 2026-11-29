@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -31,7 +31,79 @@ const CHROME_PATHS = [
 ].filter((p): p is string => Boolean(p));
 
 let browser: Browser | null = null;
-let browserHeadless: boolean | undefined;
+
+// ---- Browser mode: a visible Flow window, or headless -------------------------------------------------------------
+// The choice is a saved setting (<FLOW_MCP_HOME>/settings.json, set with flow_browser or the Studio panel), which the
+// environment variable FLOW_MCP_HEADLESS (1/0) overrides for one server. It decides how Chrome STARTS. A Flow Chrome
+// that is already running is used as it is, whatever its mode: refusing it (as the first headless build did) failed
+// every job until someone closed the window by hand, and closing it ourselves could cut off a generation or a sign-in.
+// Switching therefore happens only on request, with the queue idle (core.browser / npm run login).
+// Headless Chrome says so in its user agent; flow-mcp does not hide that (no bot-detection evasion), so Google may ask
+// to sign in again or show reCAPTCHA more often - sign in with the visible window, then switch back.
+export type BrowserMode = "visible" | "headless";
+const SETTINGS_FILE = join(HOME_DIR, "settings.json");
+
+/** The mode FLOW_MCP_HEADLESS forces on this server, if it is set to something recognisable. */
+export function envMode(): BrowserMode | undefined {
+  const v = process.env.FLOW_MCP_HEADLESS?.trim().toLowerCase();
+  if (!v) return undefined;
+  if (["1", "true", "yes", "on", "headless"].includes(v)) return "headless";
+  if (["0", "false", "no", "off", "visible"].includes(v)) return "visible";
+  return undefined;
+}
+
+function readSettings(): Record<string, unknown> {
+  try {
+    return JSON.parse(readFileSync(SETTINGS_FILE, "utf8")) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+/** How Chrome should start, and why. */
+export function preferredMode(): { mode: BrowserMode; source: "environment" | "setting" | "default" } {
+  const env = envMode();
+  if (env) return { mode: env, source: "environment" };
+  const saved = readSettings().browser;
+  if (saved === "headless" || saved === "visible") return { mode: saved, source: "setting" };
+  return { mode: "visible", source: "default" };
+}
+
+export function savePreferredMode(mode: BrowserMode): void {
+  mkdirSync(HOME_DIR, { recursive: true });
+  const tmp = `${SETTINGS_FILE}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ ...readSettings(), browser: mode }, null, 2));
+  renameSync(tmp, SETTINGS_FILE);
+}
+
+/** The mode of the Flow Chrome that is running now, or null when none is. */
+export async function runningMode(): Promise<BrowserMode | null> {
+  try {
+    const res = await fetch(`${CDP_URL}/json/version`, { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return null;
+    const details = (await res.json()) as { "User-Agent"?: string };
+    return /HeadlessChrome\//.test(details["User-Agent"] ?? "") ? "headless" : "visible";
+  } catch {
+    return null;
+  }
+}
+
+/** Closes the dedicated Flow Chrome (never the user's everyday Chrome: only the one on the CDP port). */
+export async function closeFlowChrome(): Promise<void> {
+  if (!(await cdpUp())) return;
+  try {
+    const b = browser?.isConnected() ? browser : await chromium.connectOverCDP(CDP_URL);
+    const session = await b.newBrowserCDPSession();
+    await session.send("Browser.close").catch(() => {});
+  } catch {
+    // Already going away.
+  }
+  browser = null;
+  for (let i = 0; i < 40 && (await cdpUp()); i++) await new Promise((r) => setTimeout(r, 250));
+  if (await cdpUp()) throw new Error(`The Flow Chrome on port ${CDP_PORT} did not close. Close it by hand and try again.`);
+  // Chrome needs a moment to release the profile lock before the next one can use it.
+  await new Promise((r) => setTimeout(r, 800));
+}
 
 async function cdpUp(): Promise<boolean> {
   try {
@@ -50,7 +122,7 @@ export function chromeExecutable(): string {
   return chromePath;
 }
 
-async function launchChrome(headless: boolean): Promise<void> {
+async function launchChrome(headless: boolean, url: string = FLOW_URL): Promise<void> {
   const chromePath = chromeExecutable();
   mkdirSync(PROFILE_DIR, { recursive: true });
   const child = spawn(
@@ -61,7 +133,7 @@ async function launchChrome(headless: boolean): Promise<void> {
       ...(headless ? ["--headless", "--window-size=1440,900"] : []),
       "--no-first-run",
       "--no-default-browser-check",
-      inEnglish(FLOW_URL),
+      inEnglish(url),
     ],
     { detached: true, stdio: "ignore", windowsHide: headless },
   );
@@ -73,21 +145,33 @@ async function launchChrome(headless: boolean): Promise<void> {
   throw new Error(`Chrome started but CDP port ${CDP_PORT} never came up.`);
 }
 
-export async function getBrowser(headless = process.env.FLOW_MCP_HEADLESS === "1"): Promise<Browser> {
-  if (browser?.isConnected() && browserHeadless === headless) return browser;
-  if (!(await cdpUp())) await launchChrome(headless);
-  const version = await fetch(`${CDP_URL}/json/version`, { signal: AbortSignal.timeout(3000) });
-  const details = await version.json() as { "User-Agent"?: string };
-  if (/HeadlessChrome\//.test(details["User-Agent"] ?? "") !== headless) {
-    throw new Error(`Flow Chrome on port ${CDP_PORT} is already running in ${headless ? "visible" : "headless"} mode. Finish active jobs and close that dedicated Chrome instance before switching modes.`);
+/**
+ * Restarts the Flow Chrome in `mode`, back on the Flow page it was showing (the open project), so a switch never
+ * leaves the next job with "no project open".
+ */
+export async function restartFlowChrome(mode: BrowserMode): Promise<void> {
+  let url: string | undefined;
+  try {
+    const res = await fetch(`${CDP_URL}/json/list`, { signal: AbortSignal.timeout(1500) });
+    const pages = (await res.json()) as { type?: string; url?: string }[];
+    url = pages.find((p) => p.type === "page" && /^https:\/\/flow\.google\.com\/project\//.test(p.url ?? ""))?.url ?? pages.find((p) => p.type === "page" && FLOW_HOSTS.test(p.url ?? ""))?.url;
+  } catch {
+    // No Chrome running, or it is closing: start on Flow's home page.
   }
+  await closeFlowChrome();
+  await launchChrome(mode === "headless", url ?? FLOW_URL);
+}
+
+/** Connects to the running Flow Chrome, or starts one in `launchMode` (default: the preferred mode). */
+export async function getBrowser(launchMode: BrowserMode = preferredMode().mode): Promise<Browser> {
+  if (browser?.isConnected()) return browser;
+  if (!(await cdpUp())) await launchChrome(launchMode === "headless");
   browser = await chromium.connectOverCDP(CDP_URL);
-  browserHeadless = headless;
   return browser;
 }
 
-export async function getFlowPage(headless = process.env.FLOW_MCP_HEADLESS === "1"): Promise<Page> {
-  const b = await getBrowser(headless);
+export async function getFlowPage(launchMode: BrowserMode = preferredMode().mode): Promise<Page> {
+  const b = await getBrowser(launchMode);
   const context = b.contexts()[0];
   if (!context) throw new Error("Chrome has no browser context; restart the Flow Chrome window.");
   const existing = context.pages().find((p) => FLOW_HOSTS.test(p.url()));

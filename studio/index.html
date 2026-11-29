@@ -29,6 +29,8 @@ h1{font:900 clamp(34px,8.5vw,52px)/.9 var(--display);letter-spacing:.01em;text-t
 h1 span{color:var(--tally)}
 .status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:700 15px var(--mono)}
 .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:2px solid var(--line);border-radius:99px;background:var(--ink2)}
+button.pill{font:inherit;color:inherit;cursor:pointer;min-height:40px}
+button.pill:hover{border-color:var(--hot,#ff7a1a)}
 .tally{width:12px;height:12px;border-radius:50%;background:var(--dim)}
 .tally.ready{background:var(--go);box-shadow:0 0 14px var(--go)}
 .tally.rolling{background:var(--tally);box-shadow:0 0 16px var(--tally);animation:blink 1s steps(2) infinite}
@@ -1162,7 +1164,14 @@ function renderStatus(st) {
   const text = !f.signedIn ? "Not signed in" : !f.inProject ? "No project open" : active ? "Working" : "Ready";
   if (f.credits_remaining !== undefined) renderStatus.credits = f.credits_remaining;
   if (f.plan) renderStatus.plan = f.plan;
-  $("#status").innerHTML = `<span class="pill"><i class="tally ${cls}"></i>${text}</span>${renderStatus.plan ? `<span class="pill">${esc(renderStatus.plan)}</span>` : ""}${renderStatus.credits !== undefined ? `<span class="pill">${renderStatus.credits.toLocaleString()} credits</span>` : ""}`;
+  // Browser mode: what the Flow Chrome is now (or will start as), tappable to switch. Older servers send no `browser`.
+  const b = st.browser;
+  const shown = b ? (b.running ?? b.preferred) : undefined;
+  const pending = b && b.running && b.running !== b.preferred ? ` → ${b.preferred}` : "";
+  const modeBtn = b
+    ? `<button type="button" class="pill" id="modeBtn" data-next="${shown === "headless" ? "visible" : "headless"}" title="${esc(b.source === "environment" ? "Set by FLOW_MCP_HEADLESS on the server" : "Tap to switch how the Flow Chrome runs")}">${shown === "headless" ? "◌ Headless" : "▣ Window"}${esc(pending)}</button>`
+    : "";
+  $("#status").innerHTML = `<span class="pill"><i class="tally ${cls}"></i>${text}</span>${modeBtn}${renderStatus.plan ? `<span class="pill">${esc(renderStatus.plan)}</span>` : ""}${renderStatus.credits !== undefined ? `<span class="pill">${renderStatus.credits.toLocaleString()} credits</span>` : ""}`;
   $("#hint").innerHTML = f.hint ? `<div class="hint">${esc(f.hint)}</div>` : "";
   $("#pacing").innerHTML = st.pacing ? `<div class="pacing">⏱ ${esc(st.pacing)}</div>` : "";
   const jobs = [...st.jobs].reverse();
@@ -1180,6 +1189,23 @@ function renderStatus(st) {
   estimate();
   return active;
 }
+$("#status").addEventListener("click", async (e) => {
+  const btn = e.target.closest("#modeBtn");
+  if (!btn || !guard()) return;
+  const next = btn.dataset.next;
+  const ask = next === "headless"
+    ? "Run the Flow Chrome without a window? Sign in first; if Google asks again later, switch back to the window."
+    : "Show the Flow Chrome window? Needed to sign in to Google.";
+  if (!confirm(ask)) return;
+  btn.disabled = true;
+  try {
+    const r = await api("browser", { mode: next });
+    toast(r.hint || r.note || (r.switched ? `Flow Chrome restarted ${r.running === "headless" ? "headless" : "as a window"}.` : "Saved."), Boolean(r.hint));
+  } catch (err) {
+    toast(err.message, true);
+  }
+  poll();
+});
 let timer, wasActive = false;
 async function poll(detailed = false) {
   clearTimeout(timer);

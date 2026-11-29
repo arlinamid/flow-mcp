@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
+import { envMode, getFlowPage, preferredMode, restartFlowChrome, runningMode, savePreferredMode } from "./chrome.js";
 import { assemble, voiceTrack } from "./assemble.js";
 import { GEMINI_VOICES, geminiKey, saveGeminiKey, speakWithGemini } from "./gemini.js";
 import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithKokoro } from "./kokoro.js";
@@ -131,6 +132,12 @@ const captionFields = {
 };
 
 export const shapes = {
+  browser: {
+    mode: z
+      .enum(["visible", "headless"])
+      .optional()
+      .describe("visible: the Flow Chrome window shows (needed to sign in). headless: no window. Leave out to only see the current mode."),
+  },
   status: { detailed: z.boolean().default(true).describe("false skips the plan/credits readout, which briefly opens Flow's account panel.") },
   generate: {
     project: z.string().min(1).describe("Folder name for the downloaded clips, e.g. 'HotelPromo'."),
@@ -448,6 +455,7 @@ export const jobView = ({ id, status, params, files, attempts, credits, progress
 // One implementation runs in whichever process owns the Flow tab; the other process talks to it over HTTP (remote.ts).
 export interface Core {
   status(a: Args<"status">): Promise<unknown>;
+  browser(a: Args<"browser">): Promise<unknown>;
   generate(a: Args<"generate">): Promise<unknown>;
   wait(a: Args<"wait">): Promise<unknown>;
   cancel(a: Args<"cancel">): Promise<unknown>;
@@ -527,7 +535,54 @@ export class LocalCore implements Core {
 
   async status({ detailed }: Args<"status">) {
     const flow = await getFlowState(detailed && !this.queue.busy);
-    return { flow, pacing: this.queue.pausedReason, output_root: OUTPUT_ROOT, jobs: this.queue.list().map(jobView) };
+    const preferred = preferredMode();
+    return {
+      flow,
+      browser: { preferred: preferred.mode, source: preferred.source, running: await runningMode() },
+      pacing: this.queue.pausedReason,
+      output_root: OUTPUT_ROOT,
+      jobs: this.queue.list().map(jobView),
+    };
+  }
+
+  // Shows or changes the browser mode. A change is saved at once; the running Chrome is restarted in the new mode only
+  // while nothing is queued or generating, because closing it mid-job would lose work that may already be paid for.
+  async browser({ mode }: Args<"browser">) {
+    if (mode) {
+      const forced = envMode();
+      if (forced && forced !== mode) {
+        throw new Error(`FLOW_MCP_HEADLESS=${process.env.FLOW_MCP_HEADLESS} in this server's environment keeps it ${forced}. Remove that variable from the MCP server's configuration (and restart it) to choose the mode here.`);
+      }
+      savePreferredMode(mode);
+    }
+    const preferred = preferredMode();
+    let running = await runningMode();
+    const busy = this.queue.list().some((j) => j.status === "queued" || j.status === "running");
+    let switched = false;
+    let note: string | undefined;
+    if (mode && running && running !== preferred.mode) {
+      if (busy) {
+        note = `Saved. The Flow Chrome stays ${running} until the queue is empty (jobs are queued or running); call flow_browser again then to restart it ${preferred.mode}.`;
+      } else {
+        await restartFlowChrome(preferred.mode);
+        await getFlowPage(preferred.mode);
+        running = await runningMode();
+        switched = true;
+      }
+    }
+    if (!note && running && running !== preferred.mode) note = `The running Flow Chrome is ${running}; it is used as it is. Call flow_browser with mode "${preferred.mode}" while the queue is empty to restart it.`;
+    if (!note && !running) note = `No Flow Chrome is running; the next Flow job starts it ${preferred.mode}.`;
+    const state = mode || switched ? await getFlowState(false).catch(() => undefined) : undefined;
+    const signedOutHeadless = state && !state.signedIn && running === "headless";
+    return {
+      preferred: preferred.mode,
+      source: preferred.source,
+      running,
+      switched,
+      ...(note ? { note } : {}),
+      ...(state ? { signed_in: state.signedIn, in_project: state.inProject } : {}),
+      ...(signedOutHeadless ? { hint: "The headless Chrome is not signed in to Google. Run `npm run login` (it opens a visible window), sign in, then switch back to headless." } : {}),
+    };
   }
 
   async generate({ project, scenes }: Args<"generate">) {

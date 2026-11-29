@@ -61,12 +61,17 @@ and leave the window open. The program never types your password; it only uses t
 created. That Chrome profile lives in `~/.flow-mcp/chrome-profile` and is separate from your
 everyday browser.
 
-For headless runs, finish sign-in, close the dedicated Flow Chrome window, and set
-`FLOW_MCP_HEADLESS=1` in the environment of the server that drives Flow. In Codex, add
-`env = { FLOW_MCP_HEADLESS = "1" }` under `[mcp_servers.flow]` in your Codex config.
-Restart the server (including Flow Studio if it owns the session). Headless Chrome reuses the
-same profile. If Google asks you to sign in again, finish any active jobs, close the dedicated
-headless Chrome process, and run `npm run login`, which opens a visible window.
+**Window or headless.** Once you are signed in, the Flow Chrome can run without a window. Choose it
+in Flow Studio (the **▣ Window / ◌ Headless** pill in the header) or ask your assistant
+(`flow_browser` with `mode: "headless"`). The choice is saved in `~/.flow-mcp/settings.json`, and the
+Chrome restarts in the new mode straight away, back on the project you had open, as long as no job is
+queued or generating; otherwise it switches when the queue is empty (closing it mid-job would lose
+work). A Flow Chrome that is already running is always used as it is. If Google asks you to sign in
+again, run `npm run login`: it brings the window back, and you switch to headless again afterwards.
+To pin one server to a mode, set `FLOW_MCP_HEADLESS=1` (or `0`) in its environment, e.g. in Codex
+`env = { FLOW_MCP_HEADLESS = "1" }` under `[mcp_servers.flow]`; that overrides the saved choice.
+Headless Chrome tells websites it is headless (flow-mcp does not hide it), so Google may ask you to
+sign in or prove you are human more often than in a window.
 
 ---
 
@@ -207,8 +212,9 @@ VS Code Copilot and others) find them on their own; in other apps the assistant 
 
 | Tool | Purpose |
 |---|---|
-| `flow_status` | Session state (signed in, project open, plan, credits left), queue, pacing, prompt playbook |
-| `flow_skills` | The workflow guides (short film, UGC ad, captions, image batches, narration), for apps without MCP skills support |
+| `flow_status` | Session state (signed in, project open, plan, credits left), browser mode, queue, pacing, prompt playbook |
+| `flow_browser` | Show or switch the Flow Chrome between a visible window and headless (saved; restarts only when the queue is idle) |
+| `flow_skills` | Workflow guides for short films, UGC ads, captions, image batches, narration and delivery, for apps without MCP skills support |
 | `flow_generate` | Queue scenes: prompt, image or video, model, aspect, duration, resolution, variants, first/last frame, reference images, `max_credits` cap |
 | `flow_wait` | Wait for jobs, or for the task id of a slow call; returns file paths and results. Answers within about 40 s, so call again until `finished` is true |
 | `flow_cancel` | Cancel a job that has not started |

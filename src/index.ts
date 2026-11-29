@@ -310,6 +310,18 @@ function buildServer(): McpServer {
   );
 
   server.registerTool(
+    "flow_browser",
+    {
+      title: "Flow browser mode: visible or headless",
+      description:
+        "Show or change how the dedicated Flow Chrome runs: visible (a window you can watch; needed to sign in to Google) or headless (no window). The choice is saved. A running Chrome is restarted in the new mode only while no job is queued or generating; otherwise it switches when you call again with the queue empty. FLOW_MCP_HEADLESS in the server's environment overrides the saved choice. Headless Chrome is visible as such to Google, which may ask to sign in again: then run npm run login, sign in, and switch back.",
+      inputSchema: z.object(shapes.browser),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    (args, ctx) => reply(patient("flow_browser", core.browser(args), ctx)),
+  );
+
+  server.registerTool(
     "flow_skills",
     {
       title: "Workflow guides",

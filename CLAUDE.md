@@ -4,7 +4,7 @@ Local MCP server (stdio, TypeScript) that drives Google Flow in a dedicated Chro
 (`playwright-core`, `connectOverCDP` on port 9333). No extension. Goal: feature parity with
 OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API.
 
-- `src/chrome.ts` launch/attach Chrome · `src/flow.ts` UI driver · `src/queue.ts` paced job queue
+- `src/chrome.ts` launch/attach Chrome · `src/flow.ts` UI driver · `src/flow-ui.ts` every Flow selector (the adapter) · `src/queue.ts` paced job queue
 - `src/core.ts` all tool logic + zod shapes (LocalCore) · `src/server.ts` localhost HTTP API + Studio page ·
   `src/remote.ts` RemoteCore (used when another process owns port 8787) · `src/index.ts` MCP tools · `src/studio.ts` standalone panel
 - `studio/index.html` Studio UI (single file, vanilla JS, mobile-first) · `src/chain.ts`, `src/assemble.ts` ffmpeg ·
@@ -124,7 +124,24 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
 - flow_new_project's argument is `title`, not `name`: a test passed `name`, zod dropped it, and the project kept
   Flow's "Nov 29 - 06:18" title. Not a bug in the tool.
 
-## Rules
+## Flow UI adapter (2026-11-30)
+
+- `src/flow-ui.ts` holds EVERY way the driver finds Flow's UI: role + accessible-name locators as named functions
+  (`ui.startGeneration(page)`, `ui.assetList(page)`, `ui.tileMoreOptions(tile)`), CSS/element names in `SEL` (passed into
+  page.evaluate as arguments), attributes in `ATTR`, Flow's own labels (`NAV`, `RADIO`, `TAB`, savedFrameTitle) and
+  TILE_ID_JS. `flow.ts` has no getByRole/getByText/locator/element names of its own (test/flow-ui.test.mjs enforces it,
+  and that every exported locator has a CHECKS entry). When Flow changes, edit flow-ui.ts only.
+- `npm run check:ui` (scripts/flow-ui-check.mjs): attaches to the running Flow Chrome on 9333 and reports which adapter
+  selectors resolve on the page now open, grouped by the state they need (project page, grid tiles, settings popover
+  open, edit view...). Read-only: counts and visibility only, never clicks/hovers/navigates, never starts or closes
+  Chrome. Exit 1 when something expected on the current view is missing. Other states are listed as "not on screen":
+  open them by hand in the Flow window and run it again.
+- First live run (2026-11-30, Windows, headless Flow Chrome, nothing clicked): home page 1/1, project page with tiles
+  25/25 in 1.5 s. Learned: `.cdk-overlay-container` only exists once an overlay has opened; a tile's More options /
+  Reuse prompt buttons are in the DOM but hidden until a real pointer hover, so getByRole does not count them; the grid
+  can start with a collection tile (no media id, no hover buttons). Tiles now also hold flow-tile-container,
+  flow-*-hotbar, flow-hotbar-container, flow-tile-hover-footer, flow-tile-label-pills (not used by the driver).
+
 
 - Never guess selectors. Map them from the live page (`ariaSnapshot`, DOM dump) before writing driver code.
 - Anything that spends credits needs the user's OK first. Images (Nano Banana 2) cost 0 and exercise the same pipeline.

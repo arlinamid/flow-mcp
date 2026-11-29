@@ -341,7 +341,8 @@ export const shapes = {
     prompt: z.string().min(1).describe("What to change, e.g. 'change the time of day to golden hour', 'remove the cup', 'make it snow'."),
     acknowledge_cost: z
       .literal(true)
-      .describe("Must be true. Flow shows no quote for edits, so max_credits cannot protect you: a 4 s clip cost 20 credits when measured. The real cost is reported on the finished job."),
+      .optional()
+      .describe("true once the user has agreed to the cost. Flow shows no quote for edits, so max_credits cannot protect you: a 4 s clip cost 20 credits when measured. Apps that support approval prompts ask the user themselves and need no flag; others refuse without it."),
     download_quality: z.enum(["original", "upscaled"]).optional(),
   },
   continue_shot: {
@@ -362,7 +363,8 @@ export const shapes = {
       ),
     acknowledge_cost: z
       .literal(true)
-      .describe("Must be true. Agent mode shows no credit quote before it runs, so max_credits cannot protect you; the real cost is reported on the finished job."),
+      .optional()
+      .describe("true once the user has agreed to the cost. Agent mode shows no credit quote before it runs, so max_credits cannot protect you. Apps that support approval prompts ask the user themselves and need no flag; others refuse without it."),
     download_quality: z.enum(["original", "upscaled"]).optional(),
     force: z
       .boolean()
@@ -425,6 +427,7 @@ type Args<K extends keyof typeof shapes> = z.infer<z.ZodObject<(typeof shapes)[K
 export const jobView = ({ id, status, params, files, attempts, credits, progress, note, error, failed_scenes }: Job) => ({
   id,
   status,
+  type: params.type,
   project: params.output_dir,
   scene: params.file_stem,
   prompt: params.prompt,

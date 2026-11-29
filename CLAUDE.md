@@ -26,6 +26,22 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   results, validation errors as isError. Test without Chrome: FLOW_MCP_PORT=8799 + scratch FLOW_MCP_HOME/FLOW_MCP_OUTPUT,
   call only tools that never touch Flow (flow_techniques, flow_voices, flow_wait).
 
+## Approvals and background work inside MCP (2026-11-29, the user's call)
+
+- Spending credits and trashing are approved BY THE USER through MCP elicitation, not by the model: flow_generate (when
+  any scene is a video; the prompt names the clip count and the sum of max_credits), flow_retry (failed video jobs
+  only; jobView now carries `type`), flow_edit, flow_continue, flow_trash. index.ts `gated()` returns an
+  input_required result (2026-07-28 MRTR) and reads the answer from ctx.mcpReq.inputResponses on the retry; the SDK's
+  legacy shim turns it into a real elicitation/create for 2025-era clients. Decline -> `{ declined: true }`, nothing done.
+- A client that declares no `elicitation` capability keeps the old rules: max_credits guards generate; edit/continue
+  refuse unless acknowledge_cost: true (now optional in the shape; the Studio panel sends it and confirms itself).
+- Verified with the v2 client, both eras: decline queues nothing; accept on a video capped at max_credits 0 queued it
+  and Flow's quote (4) stopped it; no-prompt client + edit without the flag refused; trash decline/accept.
+- BACKGROUND: the 2026-07-28 Tasks extension (io.modelcontextprotocol/tasks, tasks/get + tasks/cancel) is NOT in SDK
+  2.4 (roadmap typescript-sdk#2189; tasks/* are refused by default) and no client speaks it yet. Background work stays
+  in-band: generations queue and return job ids, every other slow tool answers still_working + task_id after 45 s and
+  sends progress every 10 s; flow_wait collects both. Revisit when the SDK ships the extension.
+
 ## Security fixes (2026-11-29, upstream issues #48 and #28)
 
 - The Studio PAGE needs the token now (it was served to anyone who reached the port): `?token=` or the `flow_token`
@@ -59,7 +75,8 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
 - Verified live, 0 credits, scratch project "Nov 29 - 06:18": single image (43 s), 2-image agent batch through a
   collection ZIP in scene order (122 s), switch hidden as a stand-in for #43 (done, 40 s), switch + settings hidden as
   a stand-in for #24 (clear refusal, 10 s). Stand-ins: hide.mjs-style Page.addScriptToEvaluateOnNewDocument CSS.
-- flow_new_project ignored `name` (project kept Flow's "Nov 29 - 06:18" title). Not fixed yet.
+- flow_new_project's argument is `title`, not `name`: a test passed `name`, zod dropped it, and the project kept
+  Flow's "Nov 29 - 06:18" title. Not a bug in the tool.
 
 ## Rules
 

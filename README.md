@@ -273,6 +273,11 @@ This automates Flow's web interface. It can break whenever Google changes that i
 automated use may be against Google's terms of service. Use it on your own account, at your own
 risk.
 
+**Approvals.** Anything that spends credits (video clips, edits, continuations, retried videos) or moves media to
+Flow's Trash is put to you in an approval prompt by flow-mcp itself, in apps that support MCP approval prompts
+(elicitation). Decline and nothing happens. In apps without them, the assistant has to ask you, and edits and
+continuations are refused unless it says you agreed (`acknowledge_cost`). Free images never ask.
+
 What it can reach, stated plainly:
 
 - **The Flow Chrome window is remote-controllable while it is open.** It runs with

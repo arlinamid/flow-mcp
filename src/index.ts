@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
+import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, type CallToolResult, type InputRequiredResult, type ServerContext } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { LocalCore, shapes, type Core } from "./core.js";
@@ -108,11 +108,64 @@ async function waitFor({ job_ids, timeout_seconds }: { job_ids?: string[]; timeo
   return mine.length ? { ...queued, finished: queued.finished && tasksFinished, tasks: done } : queued;
 }
 
+// ---- Approvals inside MCP ------------------------------------------------------------------------------------------
+// Spending credits and deleting are the user's call, so where the app can show a prompt (elicitation) flow-mcp asks
+// the user itself instead of trusting the model to have asked. It is written once in the 2026-07-28 form (an
+// input_required result, then a retry carrying the answer); the SDK turns it into a real elicitation/create request
+// for 2025-era clients. An app that cannot show prompts keeps the old rules (max_credits, acknowledge_cost).
+const canAsk = (server: McpServer, ctx: ServerContext): boolean => {
+  const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
+  const caps = (envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities()) as { elicitation?: object } | undefined;
+  return !!caps?.elicitation;
+};
+
+type Verdict = "approved" | "declined" | "unsupported" | InputRequiredResult;
+
+function approval(server: McpServer, ctx: ServerContext, key: string, message: string): Verdict {
+  if (!canAsk(server, ctx)) return "unsupported";
+  const answer = ctx.mcpReq.inputResponses?.[key] as { action?: string; content?: { approve?: unknown } } | undefined;
+  if (answer) return answer.action === "accept" && answer.content?.approve !== false ? "approved" : "declined";
+  return inputRequired({
+    inputRequests: {
+      [key]: inputRequired.elicit({
+        message,
+        requestedSchema: {
+          type: "object",
+          properties: { approve: { type: "boolean", title: "Go ahead", description: "Untick, or press Decline, to stop.", default: true } },
+          required: ["approve"],
+        },
+      }),
+    },
+  });
+}
+
+const declined = (what: string) => reply(Promise.resolve({ declined: true, note: `The user declined in the approval prompt. ${what}` }));
+
+// Runs `work` only once the user has approved (or the app cannot ask). `needsFlag` = without a prompt, the call also
+// needs acknowledge_cost: true, i.e. the model has to have asked.
+async function gated(
+  server: McpServer,
+  ctx: ServerContext,
+  message: string,
+  onDecline: string,
+  work: () => Promise<CallToolResult>,
+  needsFlag?: { acknowledged: boolean | undefined; ask: string },
+): Promise<CallToolResult | InputRequiredResult> {
+  const verdict = approval(server, ctx, "approve", message);
+  if (verdict === "declined") return declined(onDecline);
+  if (typeof verdict === "object") return verdict;
+  if (verdict === "unsupported" && needsFlag && needsFlag.acknowledged !== true) {
+    return reply(Promise.reject(new Error(`${needsFlag.ask} This app shows no approval prompts, so ask the user first and call again with acknowledge_cost: true.`)));
+  }
+  return work();
+}
+
 const INSTRUCTIONS =
   "flow-mcp drives Google Flow (video and image generation) in the user's own Chrome. Call flow_status first: it says what " +
   "the user must fix before generating and returns the prompt playbook. Anything that spends credits (videos, flow_edit, " +
-  "flow_continue) needs the user's OK first; images are free. Slow calls answer still_working with a task_id: collect it " +
-  "with flow_wait instead of calling the tool again.";
+  "flow_continue, retries of videos) or moves media to Flow's Trash needs the user's OK: apps with approval prompts get " +
+  "asked by flow-mcp itself; elsewhere ask the user before calling. Images are free. Slow calls answer still_working " +
+  "with a task_id: collect it with flow_wait instead of calling the tool again.";
 
 // One McpServer per connection, built by serveStdio: it serves 2026-07-28 clients (server/discover, per-request _meta)
 // and 2025-era clients (initialize) from the same tool list. Jobs and slow-call tasks live outside the factory, so they
@@ -150,7 +203,20 @@ function buildServer(): McpServer {
       inputSchema: z.object(shapes.generate),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    (args) => reply(core.generate(args)),
+    (args, ctx) => {
+      const videos = args.scenes.filter((scene) => scene.type !== "image");
+      if (!videos.length) return reply(core.generate(args));
+      const ceiling = videos.reduce((sum, scene) => sum + scene.max_credits, 0);
+      return gated(
+        server,
+        ctx,
+        `Spend Google AI credits in Flow? ${videos.length} video clip(s) for "${args.project}", at most ${ceiling} credits in all. ` +
+          `Each clip is checked against Flow's own quote first and skipped if it costs more than its cap.` +
+          (videos.length < args.scenes.length ? ` The ${args.scenes.length - videos.length} image(s) are free.` : ""),
+        "No scenes were queued and nothing was spent.",
+        () => reply(core.generate(args)),
+      );
+    },
   );
 
   server.registerTool(
@@ -184,7 +250,19 @@ function buildServer(): McpServer {
       inputSchema: z.object(shapes.retry),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    (args) => reply(core.retry(args)),
+    async (args, ctx) => {
+      // Only videos cost anything to redo; a batch of images (or no failed jobs at all) needs no approval.
+      const queued = (await core.wait({ job_ids: args.job_ids, timeout_seconds: 5 }).catch(() => ({ jobs: [] }))) as { jobs?: { status: string; type?: string }[] };
+      const videos = (queued.jobs ?? []).filter((job) => job.status === "failed" && job.type === "video").length;
+      if (!videos) return reply(core.retry(args));
+      return gated(
+        server,
+        ctx,
+        `Retry ${videos} failed video job(s) in Flow? Each may spend credits again, up to its own cap (max_credits).`,
+        "Nothing was re-queued.",
+        () => reply(core.retry(args)),
+      );
+    },
   );
 
   server.registerTool(
@@ -227,11 +305,19 @@ function buildServer(): McpServer {
     {
       title: "Edit an existing video",
       description:
-        "Video-to-video edit of a clip already in the Flow project (relight, change weather/background, remove or restyle objects) using Flow's edit view. Queued like a generation; use flow_wait for the file. Spends credits without a prior quote (about 20 for a 4 s clip), so ask the user before calling.",
+        "Video-to-video edit of a clip already in the Flow project (relight, change weather/background, remove or restyle objects) using Flow's edit view. Queued like a generation; use flow_wait for the file. Spends credits without a prior quote (about 20 for a 4 s clip): flow-mcp asks the user in an approval prompt where the app supports one; otherwise ask the user and pass acknowledge_cost: true.",
       inputSchema: z.object(shapes.edit),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    (args) => reply(core.edit(args)),
+    (args, ctx) =>
+      gated(
+        server,
+        ctx,
+        `Edit the video "${args.asset}" in Flow ("${args.prompt}")? Flow shows no price for edits beforehand; a 4 s clip cost about 20 credits when measured.`,
+        "Nothing was queued and nothing was spent.",
+        () => reply(core.edit(args)),
+        { acknowledged: args.acknowledge_cost, ask: "flow_edit spends credits without a quote." },
+      ),
   );
 
   server.registerTool(
@@ -239,11 +325,19 @@ function buildServer(): McpServer {
     {
       title: "Continue a clip, keeping a character attached",
       description:
-        "Start a new clip from the last frame of one already in the project, for a continuous take across a cut. It saves the source clip's real final frame, animates it through Flow's agent mode, and downloads the result. mode 'exact' (default) gives an invisible join - the clip opens on the actual last frame - but attached characters are ignored, so the likeness must come from that frame; mode 'likeness' keeps a character or your avatar locked at the cost of an only-approximate opening frame. Flow cannot do both at once. Agent mode shows no credit quote beforehand, so ask the user before calling. Queued like a generation; use flow_wait for the file.",
+        "Start a new clip from the last frame of one already in the project, for a continuous take across a cut. It saves the source clip's real final frame, animates it through Flow's agent mode, and downloads the result. mode 'exact' (default) gives an invisible join - the clip opens on the actual last frame - but attached characters are ignored, so the likeness must come from that frame; mode 'likeness' keeps a character or your avatar locked at the cost of an only-approximate opening frame. Flow cannot do both at once. Agent mode shows no credit quote beforehand: flow-mcp asks the user in an approval prompt where the app supports one; otherwise ask the user and pass acknowledge_cost: true. Queued like a generation; use flow_wait for the file.",
       inputSchema: z.object(shapes.continue_shot),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    (args, ctx) => reply(patient("flow_continue", core.continue_shot(args), ctx)),
+    (args, ctx) =>
+      gated(
+        server,
+        ctx,
+        `Make a new clip continuing "${args.from_asset}" in Flow? Agent mode shows no price beforehand; expect roughly what a video of that length costs.`,
+        "Nothing was generated and nothing was spent.",
+        () => reply(patient("flow_continue", core.continue_shot(args), ctx)),
+        { acknowledged: args.acknowledge_cost, ask: "flow_continue spends credits without a quote." },
+      ),
   );
 
   server.registerTool(
@@ -251,11 +345,18 @@ function buildServer(): McpServer {
     {
       title: "Move an item to Flow's Trash",
       description:
-        "Move one image, video or scene in the open Flow project to Flow's Trash, by its exact title from flow_assets. Recoverable: Flow keeps it in Trash with a Restore button. Never deletes permanently. Flow asks no confirmation of its own, so confirm with the user before calling. Refuses if two items share the title.",
+        "Move one image, video or scene in the open Flow project to Flow's Trash, by its exact title from flow_assets. Recoverable: Flow keeps it in Trash with a Restore button. Never deletes permanently. Flow asks no confirmation of its own: flow-mcp asks the user in an approval prompt where the app supports one; otherwise confirm with the user before calling. Refuses if two items share the title.",
       inputSchema: z.object(shapes.trash),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    (args, ctx) => reply(patient("flow_trash", core.trash(args), ctx)),
+    (args, ctx) =>
+      gated(
+        server,
+        ctx,
+        `Move "${args.name}" to Flow's Trash? It disappears from the project at once; Flow keeps it in Trash, where it can be restored.`,
+        "Nothing was moved.",
+        () => reply(patient("flow_trash", core.trash(args), ctx)),
+      ),
   );
 
   server.registerTool(

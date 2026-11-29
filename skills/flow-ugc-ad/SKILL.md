@@ -29,4 +29,6 @@ Structure that works: **talk -> product shot -> talk**, 9:16, 12-20 s. The hook 
 - `crop` on a trim to punch in or lose an unwanted corner; `size: "1080x1920"` for the master.
 - `loudness: -14` (Flow takes sit near -24 LUFS, quiet on a phone), `remove_watermark: true` (look at the corner afterwards), `end_card` for "Link in bio".
 
-Then captions with the **flow-captions** skill (style `bold`, `position: 65` for TikTok or Shorts), and the **flow-delivery** checks before handing it over.
+For a talking take with dead air or filler words, preview the proposed cuts with `flow_autocut` and `dry_run: true`. After cutting, use timings from the edited take for keyword-based product inserts with `flow_broll`. For an insert at a known second, pass `at` on the cutaway.
+
+Confirm the caption text using the **flow-captions** skill. Export the uncaptioned master with `flow_deliver`, the requested `platforms`, and the approved words in `captions`. Review each export's QC report and safe-zone sheet, especially the product label and call to action.

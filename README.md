@@ -13,7 +13,8 @@ Claude / Codex ──stdio──> flow-mcp ──Chrome DevTools Protocol──>
 
 **MCP** = Model Context Protocol, the standard that lets Claude use outside tools.
 New here? [GETTING-STARTED.md](GETTING-STARTED.md) takes you from nothing to your first video, step by step, and
-[OVERVIEW.md](OVERVIEW.md) explains what it does in plain English, with no code names.
+[OVERVIEW.md](OVERVIEW.md) explains what it does in plain English, with no code names. [examples/](examples/) shows real
+runs, with their exact tool calls, finished clips and what was measured.
 
 ---
 
@@ -25,7 +26,7 @@ New here? [GETTING-STARTED.md](GETTING-STARTED.md) takes you from nothing to you
 | **Node.js 22 or newer** | `node --version` |
 | **Google Chrome** | Any recent version |
 | **A Google account** | Free. Flow gives every account 50 credits a day; a paid Google AI plan adds more and unlocks 1080p downloads. Developed on a Pro plan |
-| **FFmpeg** *(optional)* | Mac: `brew install ffmpeg` · Windows: `winget install Gyan.FFmpeg`. Needed only to join clips, mix music or record narration |
+| **FFmpeg and ffprobe** *(for local media work)* | Used for assembly, narration, captions and finishing. The installers in `scripts/install-ffmpeg.ps1` (Windows) and `scripts/install-ffmpeg.sh` (macOS/Linux) check the build and configure the paths. |
 | **A Google AI Studio key** *(optional, free)* | Only for the Google narration voices. See below |
 | **whisper.cpp** *(optional, free)* | Only for captions: it hears the words, on your computer. Mac: `brew install whisper-cpp` · Windows: `whisper-cli.exe` from [the whisper.cpp releases](https://github.com/ggml-org/whisper.cpp/releases), on your PATH. The speech model it needs downloads by itself the first time you caption a video: 148 MB for English, 574 MB for any other language |
 
@@ -146,6 +147,33 @@ Nothing below costs a credit until step 4, and the assistant asks before spendin
 
 ---
 
+## Directing a shot before you spend
+
+Free tools that make the paid clip come out as planned:
+
+- **Check the prompt.** `flow_prompt_check` shows the exact prompt Flow will get, including what flow-mcp adds:
+  - no subtitles;
+  - one continuous shot (`cuts: true` lifts it);
+  - "only the quoted words are spoken";
+  - the character lock.
+
+  It also flags what will likely go wrong:
+  - a line too long or too short for the clip (about 2.8 words a second after the first);
+  - no sound described (Omni then adds generic music);
+  - four or more moving people;
+  - a device named to rule it out;
+  - a reference image with no stated job.
+
+  The same advice appears in the credit approval prompt.
+- **Describe in full.** Detail buys control: describe the setting, the characters (in every clip) and the light, and say what must not change. Give the camera in cinematographer's terms: shot size, lens in mm, height and angle, and one move with its speed and end frame. The playbook in `flow_status` carries the full vocabulary.
+- **Storyboard.** `flow_storyboard` turns stills into a numbered sheet. Free Nano Banana panels work well. Each panel gets its shot size and camera move, its length, red action arrows and blue camera arrows; the sheet gets a legend and notes. With one panel, it marks up a single still ("turns to camera"). Attach the PNG as a reference image, never as a first frame, and end the prompt with the sentence the tool returns. Measured: a 4-panel sheet came back as 4 shots cut exactly on the panel seconds. See [examples/storyboard-lantern](examples/storyboard-lantern/).
+- **Blocking.** `flow_blocking` renders a rough 3D rehearsal with three.js: mannequin, car and box stand-ins on keyframed paths, and a keyframed camera with lens and hand-held wobble. It also returns `camera_text`, the move in words. Generate with the rehearsal as `reference_videos: [{ video, use: "blocking" }]`. In the prompt, put the full look, one sentence on which way each person faces the camera at the start and end, and `camera_text`. Measured: the clip followed the rehearsal second by second. See [examples/blocking-runner](examples/blocking-runner/).
+- **Videos as ingredients.** `reference_videos` (Omni only, up to 3) attaches a video trimmed with `from` and `to`, with one job:
+  - `edit`: redo this part, keep the rest;
+  - `motion`, `camera`, `blocking`, `likeness` or `style`: copy that from it.
+
+  Flow quotes the price before spending and counts the length to the trim end. A local video used from a later second is cut out first, so only the part is priced. Uploading a new video brings up Flow's "Rights to use this video" question; you answer it in the Flow window, and flow-mcp waits for you.
+
 ## The control panel
 
 The same features, without an AI assistant in the loop:
@@ -215,7 +243,7 @@ VS Code Copilot and others) find them on their own; in other apps the assistant 
 | `flow_status` | Session state (signed in, project open, plan, credits left), browser mode, queue, pacing, prompt playbook |
 | `flow_browser` | Show or switch the Flow Chrome between a visible window and headless (saved; restarts only when the queue is idle) |
 | `flow_skills` | Workflow guides for short films, UGC ads, captions, image batches, narration and delivery, for apps without MCP skills support |
-| `flow_generate` | Queue scenes: prompt, image or video, model, aspect, duration, resolution, variants, first/last frame, reference images, `max_credits` cap |
+| `flow_generate` | Queue scenes: prompt, image or video, model, aspect, duration, resolution, variants, first/last frame, reference images, reference videos (`reference_videos`: edit a trimmed part, or copy its motion, camera move or blocking), `cuts`, `max_credits` cap. Returns `advice` from the prompt check |
 | `flow_wait` | Wait for jobs, or for the task id of a slow call; returns file paths and results. Answers within about 40 s, so call again until `finished` is true |
 | `flow_cancel` | Cancel a job that has not started |
 | `flow_retry` | Re-queue failed jobs with the same settings and file names (a failed tile is first retried inside Flow with its own free Retry button: `retries`, default 1) |
@@ -223,26 +251,35 @@ VS Code Copilot and others) find them on their own; in other apps the assistant 
 | `flow_download` | Download existing project media without regenerating. Free, including the 1080p / 2K upscale. A scene comes down as one stitched film. `collection` brings a whole Flow collection down as one ZIP of originals |
 | `flow_trash` | Move an image, video or scene in the Flow project to Flow's Trash, where it can be restored. Exact title only; refuses if two items share it; never deletes permanently |
 | `flow_agent_images` | Fast image batch: hands up to 50 scenes to Flow's own Agent mode, rendered in parallel (20 images in ~204 s), 0 credits. The finished images are gathered into a Flow collection and come down as ONE ZIP of originals, checked against the batch and downloaded again if one is missing; if that step fails, the batch stops and says where the images are, and never downloads them one by one. If Agent mode cannot be used at all, the batch stops with the reason. Each image is matched back to its scene by its stored prompt, so file numbers are right in any finish order. Scenes the agent drops are re-asked of it (up to 2 rounds), then re-run one by one. `references` attaches characters, places and objects once in the agent's composer (like its + button), and `scene_references` says which scenes use which, so a whole story stays on-model; scenes made one by one keep their references |
-| `flow_edit` | Video-to-video edit of a clip already in the project (relight, weather, remove objects). Flow shows no quote first; about 20 credits for a 4 s clip |
+| `flow_edit` | Video-to-video edit of a clip already in the project (relight, weather, remove objects). Flow shows no quote first; about 20 credits for a 4 s clip. One change per edit; flow-mcp adds "keep everything else the same". To redo only part of a clip with a price shown first, use `flow_generate` with `reference_videos` and `use: "edit"` |
 | `flow_continue` | Start a clip from the last frame of an existing one **with a character or your avatar still attached**. The composer allows a start frame or attached characters, never both, so this drives Flow's agent mode, which does both. No quote beforehand |
 | `flow_character` | Create a reusable character from a description (Flow draws the portrait) or an image, with a personality and a stock voice; use it as `asset:<name>` |
 | `flow_character_edit` | Restyle an existing character in place (free) and save the new portrait; name, personality and voice are kept, so every scene referencing it updates. Pass `look` with the updated description; with only a name it re-saves the current portrait |
 | `flow_characters` | List the project's characters |
-| `flow_prompt_check` | Free pre-flight for `flow_generate` scenes: the exact prompt Flow will get and advice (line too long for the clip, no sound described, crowds, references without a job...) |
+| `flow_prompt_check` | Free pre-flight for `flow_generate` scenes: the exact prompt Flow will get and advice (line too long for the clip, no sound described, crowds, references without a job, a blocking prompt without camera words...) |
+| `flow_storyboard` | Free, local: a numbered storyboard sheet (shot labels, red action and blue camera arrows, legend, notes) or one annotated still, plus the prompt sentence that tells the model how to read it |
+| `flow_blocking` | Free, local: a rough 3D rehearsal of a shot (three.js stand-ins and a keyframed camera) as an mp4 with a contact sheet and `camera_text`, the camera move in words, for `reference_videos` with `use: "blocking"` |
 | `flow_techniques` | 49 film-technique prompt presets (camera moves, product shots, transitions, effects, image commands); pass an id as a scene's `technique` |
 | `flow_narrate` | Free narration audio, any length: `kokoro` (the default, a voice that runs on your computer, 28 voices and a `speed`), or `gemini` (Google AI Studio text-to-speech, with the same voices Flow has, plus a `style` note; falls back to Kokoro when the daily limit is used up) |
 | `flow_voices` | Narrator voices available, whether Kokoro's model is downloaded yet, and whether a Google key is set up |
-| `flow_captions` | Burn spoken-word captions into any video, landscape or vertical, in one of five styles, at any height and size, in normal, capital or lowercase letters, in about 100 languages; returns the transcript so a misheard word can be fixed and the call repeated (local whisper.cpp, Chrome and FFmpeg, no credits) |
+| `flow_captions` | Burn spoken-word captions into a video using local whisper.cpp, Chrome and FFmpeg. Set `platform` (for example `tiktok`) to wrap lines inside its safe margins and choose the caption height. A numeric `position` overrides that height. |
 | `flow_transcribe` | Hear the words in any video or audio on your computer, with each word's start and end time (local whisper.cpp, free) |
+| `flow_grade` | Correct a shot, match its colour to a reference, or apply a look at a chosen strength |
+| `flow_autocut` | Remove pauses and filler words from a take. Use `dry_run: true` to review the cut list first |
+| `flow_broll` | Place cutaways at a spoken keyword or a specified time while keeping the speaker's audio |
+| `flow_music_fit` | Cut or loop music to a film's length, then use the output as the music track in assembly |
+| `flow_deliver` | Export one file per requested platform from a master. Optionally burn approved captions after reframing. Each export includes QC results |
+| `flow_qc` | Check an existing file for a platform and return measurements, a verdict and contact sheets for visual review |
 | `flow_assemble` | Join clips into one MP4 (a project's clips, or any you list, in order) with optional music and voiceover, and separate volume for the clips' own sound. A voiceover can also be built line by line (`voice_lines`), each line cut from a take and placed at its own moment, for narration timed to on-screen titles (local FFmpeg, no credits) |
 
 **Continuity between shots:** `chain_previous` (this clip starts on the last frame of the previous
 one), `first_frame` + `last_frame` (animate between two stills you chose), `reference_images` (keep a
-character or product consistent). Flow's *composer* takes either frames or references, never both, so
+character or product consistent), `reference_videos` (a video to edit in part, or whose motion, camera move or
+blocking to copy; it goes with reference images, never with frames). Flow's *composer* takes either frames or references, never both, so
 when you need a start frame **and** a character locked together, use `flow_continue`, which goes through
 Flow's agent mode and does both.
 
-Output lands in `~/flow-mcp-out/<project>/scene-NN.ext`.
+Generated scenes land in `~/flow-mcp-out/<project>/scene-NN.ext`. The six finishing tools work on local files and use no Flow credits. In clients that request MCP Tasks, a render returns a task ID. Check progress with `tasks/get` and stop an active grade with `tasks/cancel`. For apps using the inline fallback, follow a `still_working` response with `flow_wait`.
 
 ### Narration voices
 

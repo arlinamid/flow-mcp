@@ -56,7 +56,7 @@ Mac is the tested platform. Windows support is new and hasn't been tried on a re
 
 ---
 
-## The toolkit: 20 tools
+## The toolkit
 
 ### Getting set up
 
@@ -71,11 +71,14 @@ Mac is the tested platform. Windows support is new and hasn't been tried on a re
 
 | Name | What it does |
 |---|---|
-| **Shot Builder** | The main one. Makes a still or a video clip for each scene: opening frame, closing frame, up to three look references, continue-from-last-clip, a camera move, aspect ratio, length and quality. Before spending a single credit it reads the price Flow itself quotes and stops if it's over your limit |
+| **Shot Builder** | The main one. Makes a still or a video clip for each scene: opening frame, closing frame, up to three look references, a video to copy or to redo a part of, continue-from-last-clip, a camera move, aspect ratio, length and quality. Before spending a single credit it reads the price Flow itself quotes and stops if it's over your limit |
+| **Prompt Check** | Free. Shows the exact words Flow will get for each shot and warns about what usually goes wrong: a line too long for the clip, no sound described, too many people, a picture attached with no job. You see the same warnings when you are asked to approve the spend |
+| **Storyboard Sheet** | Free. Lays your stills out as a numbered storyboard: each panel with its shot and camera move, red arrows for where people go, blue arrows for the camera, and notes. Or draws the same marks on one picture. Flow then films the panels in order, cutting on each panel's timing |
+| **Blocking Rehearsal** | Free. Builds a rough 3D run-through of the shot (simple figures, a car, boxes) and moves a virtual camera through it, then writes the camera move out in words. Flow films the real scene along the same path |
 | **Bulk Storyboard** | Hands up to 50 stills to Flow's own assistant, which draws them all at once in about a minute. Free |
 | **Continue a Shot** | Picks up on the real last frame of a clip you already made, so the two play as one unbroken take and you cannot see the join. This is how you follow someone across a cut without them changing |
-| **Restyle Clip** | Takes a clip you already made and changes it: relight it, change the weather, swap a background. Costs about 20 credits, and Flow shows no price beforehand, so this one always asks you first |
-| **Camera Move Library** | 39 ready-written camera directions: 360° orbit, crash zoom, pull-back reveal, drone fly-through, seamless loop, match cut, logo resolve, and more |
+| **Restyle Clip** | Takes a clip you already made and changes it: relight it, change the weather, swap a background. Costs about 20 credits, and Flow shows no price beforehand, so this one always asks you first. To redo only part of a clip, with the price shown first, the Shot Builder can take the clip as a video to redo instead |
+| **Camera Move Library** | 49 ready-written directions: 360° orbit, crash zoom, pull-back reveal, over the shoulder, close-up tilt reveal, drone fly-through, seamless loop, match cut, transform-on-a-trigger, sketch to footage, and more |
 
 **One rule worth knowing before you use Continue a Shot.** Flow makes you pick one of two things, and it will not do both:
 
@@ -104,7 +107,7 @@ This is a limit in Flow itself, not something we can program around. The exact j
 
 | Name | What it does |
 |---|---|
-| **Voiceover Recorder** | Narration for free, at any length. Either Google AI Studio's text-to-speech (the same voices Flow has, and you can tell it *how* to read the line; keep that note short) or a voice already on your computer (macOS voices on a Mac, Windows' own voices on a PC) |
+| **Voiceover Recorder** | Narration for free, at any length. Either Kokoro, a voice that runs on your own computer (28 English voices, no key, no daily limit), or Google AI Studio's text-to-speech (the same voices Flow has, and you can tell it *how* to read the line; keep that note short) |
 | **Voice List** | Every narrator available to you |
 | **Captions** | Puts the spoken words on screen, the way short-form videos do, on wide or vertical videos. Your computer listens to the video with whisper.cpp, a free speech-to-text program, and times every word itself; nothing is uploaded. Five styles: big capitals where the word being said lights up, a coloured block behind the word being said, words appearing as they're said, classic subtitles, and white words on a dark band. Each can use normal letters, ALL CAPITALS or all lowercase. Works in about 100 languages, including Japanese and Chinese (written without spaces) and Arabic and Hebrew (right to left). Also writes a subtitle file for YouTube |
 | **Word Finder** | Listens to any video or audio on your computer and writes down every word with the moment it is said. Free, nothing uploaded. Used to check a voice take said the right words, and to cut it into lines |
@@ -152,6 +155,9 @@ Every item below was run for real, not assumed:
 - Making a character, and editing one in place
 - Restyling an existing clip
 - The bulk storyboard: 20 stills in 204 seconds, free
+- A storyboard sheet as the only reference: four shots, cut exactly on the panels' timings (12 credits)
+- A 3D blocking rehearsal plus a drawn character: the clip followed the rehearsal's camera path second by second (8 credits), once the camera move was also written out in words
+- Attaching a character and a video to the same shot
 
 We also hit a **real** Flow failure in the wild: 4 of 20 stills failed while
 Google's servers were busy. Flow offers no retry button at all on those, so the
@@ -169,6 +175,8 @@ only falls back to one-at-a-time as a last resort.
 | **NYC Flight** | A 10-second drone shot that begins exactly where an earlier clip ended |
 | **Welcome to America** | Earth from space down to the Statue of Liberty, a pin drop, and a text reveal |
 | **Desk Take**: 20 seconds, 1080p | You, from your own Flow avatar, talking to camera in two shots. The second one starts on the exact last frame of the first, so it plays as one continuous take. 30 credits |
+| **The Lantern**: 11 seconds, 360p | A storyboard of four free sketches, filmed as four shots that cut on the storyboard's timing. 12 credits. In [examples/](examples/storyboard-lantern/) |
+| **Riverside Run**: 8 seconds, 360p | One unbroken camera move (overhead, down behind a runner, round to her face), planned as a free 3D rehearsal first. 8 credits. In [examples/](examples/blocking-runner/) |
 
 ---
 
@@ -183,7 +191,8 @@ only falls back to one-at-a-time as a last resort.
 - Narrate anything, at any length, for free
 - Cut it all together with music and voice
 - Add captions in the short-form style, to wide or vertical videos
-- Restyle footage you already paid for
+- Restyle footage you already paid for, or redo just part of a clip
+- Plan a shot for free with a storyboard or a 3D rehearsal, then film it along the same camera path
 - Re-download at higher quality for nothing
 - Run all of it from the panel, without any AI assistant involved
 

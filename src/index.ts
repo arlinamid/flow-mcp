@@ -198,7 +198,7 @@ function background(
       return await reply(Promise.resolve(await run(task)));
     } catch (err) {
       // A cancellation must reach the task as one; everything else answers the way the tool always does.
-      if (err instanceof TaskCancelled) throw err;
+      if (err instanceof TaskCancelled || (task.signal.aborted && err instanceof Error && err.name === "AbortError")) throw err;
       return reply(Promise.reject(err));
     }
   });

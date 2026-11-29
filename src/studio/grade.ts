@@ -7,6 +7,7 @@
 // a change can be explained and repeated. The picture is re-encoded once; the sound is copied untouched.
 
 import { basename, dirname, join } from "node:path";
+import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { ffmpeg, probeMedia } from "./media.js";
 
 export const LOOKS = {
@@ -156,17 +157,24 @@ export async function grade(o: GradeOptions): Promise<{
   const name = (o.output_name ?? `${basename(o.video).replace(/\.\w+$/, "")}-graded`).replace(/[^\w.-]+/g, "_").replace(/(\.mp4)?$/, ".mp4");
   const output = join(dir, name);
   if (output === o.video) throw new Error("output_name would overwrite the source; choose another name.");
-  step("rendering");
-  await ffmpeg(
-    [
-      "-i", o.video, "-filter_complex", graph, "-map", "[v]", "-map", "0:a?",
-      "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
-      "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
-      "-c:a", "copy", "-movflags", "+faststart", output,
-    ],
-    { signal: o.signal, duration: info.duration, onProgress: (f) => step(`rendering ${Math.round(f * 100)}%`) },
-  );
-  step("measuring the result");
-  const after = await toneStats(output, o.signal);
-  return { output, look, strength, applied, before: round(before), after: round(after), ...(reference ? { reference: round(reference) } : {}) };
+  const staging = mkdtempSync(join(dir, ".flow-grade-"));
+  const rendered = join(staging, "render.mp4");
+  try {
+    step("rendering");
+    await ffmpeg(
+      [
+        "-i", o.video, "-filter_complex", graph, "-map", "[v]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
+        "-c:a", "copy", "-movflags", "+faststart", rendered,
+      ],
+      { signal: o.signal, duration: info.duration, onProgress: (f) => step(`rendering ${Math.round(f * 100)}%`) },
+    );
+    step("measuring the result");
+    const after = await toneStats(rendered, o.signal);
+    renameSync(rendered, output);
+    return { output, look, strength, applied, before: round(before), after: round(after), ...(reference ? { reference: round(reference) } : {}) };
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
 }

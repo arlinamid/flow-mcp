@@ -1,0 +1,26 @@
+{
+  "project": "RunnerBlocking",
+  "output_name": "rehearsal.mp4",
+  "duration": 8,
+  "aspect": "16:9",
+  "background": "#c9cfd6",
+  "actors": [
+    { "name": "Mara", "shape": "person", "color": "#f2ede2", "keys": [{ "t": 0, "at": [0, 0, 0] }, { "t": 8, "at": [0, 0, -24] }] },
+    { "name": "bench A", "shape": "box", "size": [1.8, 0.5, 0.5], "color": "#8a6f55", "keys": [{ "t": 0, "at": [2.6, 0, -6] }] },
+    { "name": "bench B", "shape": "box", "size": [1.8, 0.5, 0.5], "color": "#8a6f55", "keys": [{ "t": 0, "at": [2.6, 0, -17] }] },
+    { "name": "lamp 1", "shape": "cylinder", "size": [0.15, 4, 0.15], "color": "#3a3a3a", "keys": [{ "t": 0, "at": [-2.6, 0, -4] }] },
+    { "name": "lamp 2", "shape": "cylinder", "size": [0.15, 4, 0.15], "color": "#3a3a3a", "keys": [{ "t": 0, "at": [-2.6, 0, -13] }] },
+    { "name": "lamp 3", "shape": "cylinder", "size": [0.15, 4, 0.15], "color": "#3a3a3a", "keys": [{ "t": 0, "at": [-2.6, 0, -22] }] },
+    { "name": "railing", "shape": "box", "size": [0.2, 1.1, 60], "color": "#6f7a80", "keys": [{ "t": 0, "at": [-3.3, 0, -20] }] },
+    { "name": "water", "shape": "box", "size": [60, 0.05, 60], "color": "#5d7d95", "keys": [{ "t": 0, "at": [-34, 0.01, -20] }] }
+  ],
+  "camera": {
+    "keys": [
+      { "t": 0, "at": [0.5, 15, 3], "look": [0, 0, -1], "lens": 24 },
+      { "t": 3, "at": [0.3, 1.3, -4.5], "look": [0, 1.2, -12], "lens": 35 },
+      { "t": 5.5, "at": [3.6, 1.1, -16.5], "look": [0, 1.2, -16.5], "lens": 35 },
+      { "t": 8, "at": [2.6, 1.5, -28.5], "look": [0, 1.3, -24], "lens": 50 }
+    ],
+    "handheld": 0.15
+  }
+}

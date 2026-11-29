@@ -190,6 +190,13 @@ asks before spending.
 
 Everything you make is saved in the **flow-mcp-out** folder in your home folder.
 
+**Want an exact camera move or several shots planned?** Ask for a storyboard or a rehearsal first; both are free:
+
+- *"Draw four storyboard panels for this scene and lay them out as a storyboard with camera arrows."*
+- *"Block the camera move first: start overhead, come down behind her, end in front of her face."*
+
+Then ask for the clip. The [examples](examples/) folder shows both, with the exact results.
+
 **No assistant?** Open Flow Studio and work through its tabs from left to right: Cast, Frames, Shots,
 Voice, Restyle, Cut, Captions.
 

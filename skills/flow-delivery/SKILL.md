@@ -5,17 +5,19 @@ description: Check a finished flow-mcp film before handing it over and make it r
 
 # Delivery and QC for flow-mcp films
 
-Run this after `flow_assemble` (and `flow_captions`), before telling the user the film is done.
+Start with the assembled master. Keep an uncaptioned copy for exports that need different framing or caption placement.
 Figures and checks are in [references/PLATFORMS.md](references/PLATFORMS.md) and [references/QC.md](references/QC.md).
 
 ## 1. Know where it is going
 Ask which platform(s) if the user has not said. Each has a frame, a length limit and **safe zones**: strips where the app's own buttons, captions and username cover the video. Keep every word and the product out of them.
 
-## 2. What flow-mcp already does for you
-`flow_assemble` writes H.264 (yuv420p), AAC 192k at 48 kHz, with `+faststart`, and `loudness: -14` lands within 0.3 LU of the target with true peak about -1.5 dBTP. `size: "1080x1920"` sets a vertical master. `flow_captions` keeps those settings. So most failures come from the picture and the words, not the encode.
+## 2. Make the requested versions
+Call `flow_deliver` with the absolute master path as `video` and the requested `platforms`, such as `["reels", "shorts"]`. It reframes, levels audio and runs QC on each export. Use `fit: "blur"` to preserve the whole picture or `fit: "crop"` with `focus_x` to keep an off-centre subject visible. Use `trim_to_limit` only when the requested edit allows shortening the film.
+
+For captioned versions, pass the approved `captions.text` and timed `captions.words` from the master transcript. The tool places and wraps the captions for each platform after reframing.
 
 ## 3. Check (FAIL = fix before delivering; WARN = look and decide, and tell the user)
-Run the commands in [references/QC.md](references/QC.md) on the final file:
+Read each export's `qc` summary and issues. For an existing file, run `flow_qc` with `video` and `platform`. Use the contact sheets and the report's `review` list for visual checks. The individual commands in [references/QC.md](references/QC.md) can help investigate a finding.
 - **Format**: frame size, frame rate, duration, audio present at 48 kHz, faststart.
 - **Loudness**: integrated within 1 LU of the target (-14 LUFS for social and YouTube, -16 for podcasts), true peak at or below -1 dBTP.
 - **Black frames** anywhere except an intended fade (WARN at the very end: a black tail after the last shot).
@@ -27,10 +29,10 @@ Run the commands in [references/QC.md](references/QC.md) on the final file:
 - **Motion**: 8 frames a second through every move for morphs (see the flow-short-film skill).
 
 ## 4. Fix
-- Captions in a covered strip: re-run `flow_captions` with the same agreed `text` and `position: 65` (Shorts, TikTok, or all three; Reels alone is clear at `bottom`), plus `size: 80` for the `clean` and `boxed` styles, whose lines otherwise reach under TikTok's and Shorts' side buttons.
+- Captions over a face or label: return to the uncaptioned, platform-sized video. Use `flow_captions` with the agreed `text`, the same `platform` and a numeric `position` for the new height. Inspect the result with `flow_qc`.
 - Loudness off: re-run `flow_assemble` with `loudness`.
 - Black or frozen frames at a join: adjust `trims` on that clip.
-- Another platform's frame: re-run `flow_assemble` with `size` and, for a centre crop, `crop` on each clip's trim.
+- Another platform's frame: export from the master with `flow_deliver` and that platform's ID.
 
 ## 5. Hand over
 Give the user the file path(s), what was checked, any WARN you accepted and why, and the platform each file is for. Add the `.srt` from `flow_captions` for platforms that take a captions file (YouTube, LinkedIn). Remind them platforms expect an AI-content label: Google's invisible SynthID mark stays in the video even when the visible sparkle is removed.

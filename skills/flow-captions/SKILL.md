@@ -14,7 +14,8 @@ The video is made once, with words the user has approved. Never burn first and f
 4. **Burn once.** `flow_captions` with `video`, `language`, and the agreed words as `text` (matching words keep their timing; a line break forces a new caption). Options:
    - `style`: `bold` (big capitals, the spoken word lights up, short-form), `highlight`, `reveal`, `clean` (subtitles), `boxed`.
    - `position`: `bottom` | `middle` | `top` or 0-100 (how far down the frame the caption's middle sits). `size`: `small` | `medium` | `large` or 40-250 (%).
-   - Vertical video for an app: keep captions out of the strip its own buttons cover. Reels alone: `bottom` is clear. Shorts, TikTok, or one file for all three: `position: 65`, and `size: 80` for `clean` and `boxed` (at medium their lines reach under the side buttons). Measurements in the **flow-delivery** skill.
+   - For a video already framed for its destination, pass `platform` (for example `reels`, `shorts` or `tiktok`). It sets the caption height and wraps lines inside the side margins. A numeric `position` overrides the height.
+   - For several destinations, pass the uncaptioned master to `flow_deliver` with `platforms` and `captions: { style, text, words }`. Use the agreed text and the word timings from transcription. Each version gets captions after reframing.
    - `color` for the highlight, `letters`: `as_said` | `capitals` | `lowercase`.
    - `names`: names that only ever start sentences, so they keep their capital in lowercase captions.
 5. It saves `<name>-captions.mp4` plus an `.srt`. Check a few frames: placement, nothing cut off at the sides of a vertical video.

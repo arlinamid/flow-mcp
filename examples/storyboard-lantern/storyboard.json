@@ -1,0 +1,15 @@
+{
+  "project": "LanternBoard",
+  "title": "The lantern",
+  "panels": [
+    { "image": "<absolute path to>/scene-01.jpeg", "shot": "wide", "camera": "slow push in", "seconds": 3, "action": "She waits at the parapet with the lantern",
+      "arrows": [{ "kind": "camera", "points": [[0.42, 0.96], [0.62, 0.74]], "label": "push in" }] },
+    { "image": "<absolute path to>/scene-02.jpeg", "shot": "close up", "camera": "static", "seconds": 2, "action": "The flame catches; the paper glows",
+      "marks": [{ "at": [0.5, 0.53], "label": "flame catches" }] },
+    { "image": "<absolute path to>/scene-03.jpeg", "shot": "low angle", "camera": "tilt up", "seconds": 3, "action": "She lets go; the lantern rises",
+      "arrows": [{ "kind": "action", "points": [[0.52, 0.36], [0.53, 0.2]], "label": "rises" }, { "kind": "camera", "points": [[0.86, 0.85], [0.86, 0.25]], "label": "tilt up" }] },
+    { "image": "<absolute path to>/scene-04.jpeg", "shot": "extreme wide", "camera": "crane up", "seconds": 3, "action": "The lantern drifts up over the city",
+      "arrows": [{ "kind": "action", "points": [[0.5, 0.72], [0.57, 0.5], [0.61, 0.3]], "label": "drifts up" }, { "kind": "camera", "points": [[0.1, 0.88], [0.1, 0.3]], "label": "crane up" }] }
+  ],
+  "notes": ["Dusk; the lantern is the only warm light", "Quiet and hopeful; nothing is rushed", "The lantern always rises slowly"]
+}

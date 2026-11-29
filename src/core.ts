@@ -6,7 +6,8 @@ import { assemble, voiceTrack } from "./assemble.js";
 import { GEMINI_VOICES, geminiKey, saveGeminiKey, speakWithGemini } from "./gemini.js";
 import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithKokoro } from "./kokoro.js";
 import { extractFirstFrame, extractFrameAt, extractLastFrame } from "./chain.js";
-import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe } from "./captions.js";
+import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe, type CaptionPosition } from "./captions.js";
+import { captionPlacement, platform as platformSpec, PLATFORM_IDS } from "./studio/platforms.js";
 import { presenter } from "./presenter.js";
 import { characterLook, createCharacter, createProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runGeneration } from "./flow.js";
 import { JobQueue, type Job } from "./queue.js";
@@ -80,6 +81,10 @@ const sceneSchema = z.object({
 
 // Raw shapes double as MCP input schemas and, wrapped in z.object, as HTTP body validators.
 const captionFields = {
+  platform: z
+    .enum(PLATFORM_IDS)
+    .optional()
+    .describe("Where the video is going (tiktok, reels, shorts, youtube...): keeps the captions out of the strips that app's own buttons and text cover - sets the height (unless you give a number) and narrows the caption box away from the side buttons."),
   video: z.string().min(1).describe("Absolute path of the video to caption: any MP4 or MOV on this computer, such as a film made with flow_assemble."),
   style: z
     .enum(["bold", "highlight", "reveal", "clean", "boxed"])
@@ -877,8 +882,15 @@ export async function presenterHere({ project, ...a }: Args<"presenter">) {
   return presenter({ ...a, dir: projectDir(project) });
 }
 
+// A platform sets where captions may sit; an explicit numeric position still wins over the platform's height.
+const placeFor = <T extends { platform?: string; position?: CaptionPosition }>(a: T) => {
+  if (!a.platform) return a;
+  const { position, safe } = captionPlacement(platformSpec(a.platform));
+  return { ...a, position: typeof a.position === "number" ? a.position : position, safe };
+};
+
 export async function captionPreviewHere(a: Args<"caption_preview">) {
-  return previewCaptions(a.video, a);
+  return previewCaptions(a.video, placeFor(a));
 }
 
 export async function captionsHere({ project, ...a }: Args<"captions">) {
@@ -887,7 +899,7 @@ export async function captionsHere({ project, ...a }: Args<"captions">) {
   const inFilms = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
   const dir = project ? projectDir(project) : inFilms ? dirname(a.video) : projectDir("Captions");
   mkdirSync(dir, { recursive: true });
-  return burnCaptions(a.video, a, captionedName(dir, a.video));
+  return burnCaptions(a.video, placeFor(a), captionedName(dir, a.video));
 }
 
 export async function captionSetupHere() {

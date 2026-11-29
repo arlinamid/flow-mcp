@@ -6,6 +6,13 @@ import { fileURLToPath } from "node:url";
 import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, type CallToolResult, type InputRequiredResult, type ServerContext } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
+import { autocut, DEFAULT_FILLERS } from "./studio/autocut.js";
+import { broll } from "./studio/broll.js";
+import { deliver } from "./studio/deliver.js";
+import { grade, LOOK_IDS, LOOKS } from "./studio/grade.js";
+import { musicFit } from "./studio/musicfit.js";
+import { PLATFORM_IDS, PLATFORMS } from "./studio/platforms.js";
+import { qc } from "./studio/qc.js";
 import { TaskCancelled, activeTasks, installTasks, startTask, taskCreatedResult, taskFlavor, type TaskControl } from "./tasks.js";
 import { z } from "zod";
 import { LocalCore, shapes, type Core } from "./core.js";
@@ -634,6 +641,172 @@ function buildServer(): McpServer {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       },
       (args, ctx) => background(server, ctx, "flow_presenter", 1500, () => core.presenter(args)),
+    ),
+  );
+
+  // ---- Studio: finishing work done by flow-mcp itself (local ffmpeg, free) ----------------------------------------
+  // Each runs as an MCP task where the app supports tasks (progress as the task's status, tasks/cancel stops ffmpeg),
+  // otherwise inline with the usual still_working fallback.
+  const studio = (ctx: ServerContext, tool: string, work: (signal?: AbortSignal, progress?: (m: string) => void) => Promise<unknown>) =>
+    background(server, ctx, tool, 1500, (task) => work(task?.signal, task ? (m) => task.progress(m) : undefined));
+  const platformList = PLATFORM_IDS.map((id) => `${id} (${PLATFORMS[id].label}, ${PLATFORMS[id].width}x${PLATFORMS[id].height})`).join(", ");
+  const wordSchema = z.object({ text: z.string(), start: z.number().min(0), end: z.number().min(0) });
+
+  track(
+    server.registerTool(
+      "flow_qc",
+      {
+        title: "Quality-check a finished film",
+        description:
+          `Run the delivery checks on a video and get a verdict: PASS, WARN (look and decide) or FAIL (fix before delivering), each with a fix. Checks format (H.264/yuv420p, 48 kHz sound, faststart), the platform's frame, length and size limits, loudness (within 1 LU of the target) and true peak, black frames and black flashes, frozen frames at the joins between clips (read from flow_assemble's timeline), and long silences. Also writes a contact sheet and, for a platform, one with the strips its buttons cover tinted red, plus a short list of what only a person can judge. Local and free. Platforms: ${platformList}.`,
+        inputSchema: z.object({
+          video: z.string().min(1).describe("Absolute path of the video."),
+          platform: z.enum(PLATFORM_IDS).optional().describe("Where it is going: checks that platform's frame, limits, loudness and safe zones."),
+          target_lufs: z.number().min(-30).max(-9).optional().describe("Loudness target without a platform. Default -14."),
+          joins: z.array(z.number().min(0)).optional().describe("Seconds where clips meet, if the film was not made by flow_assemble."),
+          sheets: z.boolean().default(true).describe("Write the contact sheets."),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      (args, ctx) => studio(ctx, "flow_qc", (signal, onStep) => qc({ ...args, signal, onStep })),
+    ),
+  );
+
+  track(
+    server.registerTool(
+      "flow_deliver",
+      {
+        title: "Make platform versions of a film",
+        description:
+          `Make one correct file per platform from a finished film: reframed to the platform's frame (crop, pad, or a blurred fill behind the whole picture), H.264 with colour tags, sound levelled to the platform's loudness in two passes, faststart, a size-capped two-pass encode where the platform limits file size, optionally trimmed to its length limit, and optionally captioned at that platform's measured safe position with the caption box kept clear of its side buttons. Every file is then checked with flow_qc. Local and free. Platforms: ${platformList}.`,
+        inputSchema: z.object({
+          video: z.string().min(1).describe("Absolute path of the finished film."),
+          platforms: z.array(z.enum(PLATFORM_IDS)).min(1).max(PLATFORM_IDS.length),
+          fit: z.enum(["auto", "crop", "pad", "blur"]).default("auto").describe("auto crops when the shapes are close and uses blur (the picture whole, a blurred copy filling the frame) when they are not."),
+          focus_x: z.number().min(0).max(1).optional().describe("Crop: which part to keep across, 0 = left, 0.5 = centre (default), 1 = right."),
+          focus_y: z.number().min(0).max(1).optional().describe("Crop: which part to keep down, 0 = top, 0.5 = centre."),
+          captions: z
+            .object({
+              style: z.enum(["bold", "highlight", "reveal", "clean", "boxed"]).default("bold"),
+              text: z.string().max(50_000).optional().describe("The agreed words (see the flow-captions skill); matching words keep their timing."),
+              words: z.array(wordSchema).optional().describe("Word timings from flow_transcribe, so nothing has to be heard again."),
+              language: z.string().optional(),
+              color: z.string().optional(),
+              letters: z.enum(["as_said", "capitals", "lowercase"]).optional(),
+              names: z.array(z.string()).optional(),
+              size: z.union([z.enum(["small", "medium", "large"]), z.number().min(40).max(250)]).optional(),
+            })
+            .optional()
+            .describe("Burn captions into each version at that platform's safe position. Get the user's OK on the words first."),
+          trim_to_limit: z.boolean().default(false).describe("Cut a film that runs past a platform's length limit (half-second fade) instead of only reporting it."),
+          output_dir: z.string().optional().describe("Folder for the files. Default: next to the film."),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      (args, ctx) => studio(ctx, "flow_deliver", (signal, onStep) => deliver({ ...args, signal, onStep })),
+    ),
+  );
+
+  track(
+    server.registerTool(
+      "flow_grade",
+      {
+        title: "Colour-correct, match or grade a clip",
+        description:
+          `Colour for a clip, the way a colourist works: auto-correct (open flattened levels, take out a colour cast), match_to (map levels, colour balance and saturation onto a reference clip or still, so takes from separate generations cut together), and a look blended in by strength. Everything is measured first and the before/after numbers are returned. The sound is copied untouched. Local and free. Looks: ${LOOK_IDS.map((id) => `${id} (${LOOKS[id].label})`).join("; ")}.`,
+        inputSchema: z.object({
+          video: z.string().min(1).describe("Absolute path of the clip."),
+          look: z.enum(LOOK_IDS).default("none"),
+          strength: z.number().min(0).max(1).default(0.7).describe("How much of the look, 0-1."),
+          auto_correct: z.boolean().default(true).describe("Fix levels and casts first (ignored when match_to is given)."),
+          match_to: z.string().optional().describe("Absolute path of a clip or still to match, e.g. the first clip of the film."),
+          output_name: z.string().optional().describe("File name. Default: <clip>-graded.mp4 next to it."),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      (args, ctx) => studio(ctx, "flow_grade", (signal, onStep) => grade({ ...args, signal, onStep })),
+    ),
+  );
+
+  track(
+    server.registerTool(
+      "flow_autocut",
+      {
+        title: "Tighten a talking take",
+        description:
+          `Cut dead air (and, with remove: ["silences","fillers"], filler words) out of a talking take or narration, keeping a natural breath at each pause. Cuts land at the quietest moment nearby with a 12 ms fade, so none clicks; jump_cut "punch_in" zooms every other stretch by 8% to hide the jumps. Silences need nothing extra; fillers need word timings (pass flow_transcribe's words, or whisper.cpp hears them). dry_run shows the cuts without rendering. Writes a .cuts.json with every cut and kept stretch. Local and free. Default fillers: ${DEFAULT_FILLERS.join(", ")}.`,
+        inputSchema: z.object({
+          video: z.string().min(1).describe("Absolute path of the take (video or audio)."),
+          remove: z.array(z.enum(["silences", "fillers"])).min(1).default(["silences"]),
+          min_silence: z.number().min(0.25).max(10).default(0.7).describe("Shortest pause that counts as dead air, seconds."),
+          keep_pause: z.number().min(0).max(2).default(0.3).describe("How much of each removed pause stays, seconds."),
+          fillers: z.array(z.string().min(1)).optional(),
+          words: z.array(wordSchema).optional().describe("Word timings from flow_transcribe (needed for fillers without whisper.cpp)."),
+          language: z.string().optional(),
+          jump_cut: z.enum(["hard", "punch_in"]).default("hard"),
+          dry_run: z.boolean().default(false),
+          output_name: z.string().optional().describe("Default: <take>-tight.mp4 next to it."),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      (args, ctx) => studio(ctx, "flow_autocut", (signal, onStep) => autocut({ ...args, signal, onStep })),
+    ),
+  );
+
+  track(
+    server.registerTool(
+      "flow_broll",
+      {
+        title: "Lay cutaways over a talking film",
+        description:
+          "Place cutaway clips (B-roll) over a talking film where the words call for them, while the speaker's sound keeps playing untouched. Each cutaway is matched to a word or phrase it is named for (keywords, or a folder whose file names are the keywords: coffee-mug.mp4 lands on \"coffee\" or \"mug\") or placed at a given second. The first second stays on the speaker, cutaways never overlap, and they cover at most max_share of the film. Needs word timings for keywords (flow_transcribe's words, or whisper.cpp). Local and free.",
+        inputSchema: z.object({
+          video: z.string().min(1).describe("Absolute path of the talking film."),
+          broll: z
+            .array(
+              z.object({
+                clip: z.string().min(1).describe("Absolute path of the cutaway."),
+                keywords: z.array(z.string().min(1)).optional().describe("Words or phrases that call for it."),
+                at: z.number().min(0).optional().describe("Or an exact second in the film."),
+                seconds: z.number().min(0.6).max(30).optional(),
+                from: z.number().min(0).optional().describe("Where in the cutaway to start."),
+              }),
+            )
+            .optional(),
+          folder: z.string().optional().describe("A folder of cutaways, named for what they show."),
+          words: z.array(wordSchema).optional(),
+          language: z.string().optional(),
+          seconds: z.number().min(0.6).max(30).default(2.5).describe("Default cutaway length."),
+          min_gap: z.number().min(0).max(30).default(1.5),
+          max_share: z.number().min(0.05).max(0.9).default(0.4),
+          output_name: z.string().optional().describe("Default: <film>-broll.mp4 next to it."),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      (args, ctx) => studio(ctx, "flow_broll", (signal, onStep) => broll({ ...args, signal, onStep })),
+    ),
+  );
+
+  track(
+    server.registerTool(
+      "flow_music_fit",
+      {
+        title: "Fit music to a film's length",
+        description:
+          "Make a music track exactly as long as a film, on the music's own grid: the tempo, beats and bar lines are found in the audio, a long track ends with a fade that starts on a beat (ending fade) or stops on a bar line with a short release (ending bar), and a short one is looped at bar lines with a one-beat crossfade. Returns the tempo, how sure it is, and what was done. Use the result as flow_assemble's music. Local and free.",
+        inputSchema: z.object({
+          music: z.string().min(1).describe("Absolute path of the music."),
+          seconds: z.number().min(1).max(7200).optional().describe("Target length; or give video."),
+          video: z.string().optional().describe("Take the length from this film."),
+          ending: z.enum(["fade", "bar"]).default("fade"),
+          fade_seconds: z.number().min(0.5).max(8).default(2.5),
+          loop_from: z.number().min(0).optional().describe("Where a loop may start, seconds (snapped to a bar line)."),
+          output_name: z.string().optional(),
+          output_dir: z.string().optional(),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      (args, ctx) => studio(ctx, "flow_music_fit", (signal, onStep) => musicFit({ ...args, signal, onStep })),
     ),
   );
 

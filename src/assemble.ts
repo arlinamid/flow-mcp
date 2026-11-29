@@ -11,6 +11,9 @@ const run = promisify(execFile);
 const FFMPEG = process.env.FLOW_MCP_FFMPEG ?? "ffmpeg";
 const FFPROBE = process.env.FLOW_MCP_FFPROBE ?? "ffprobe";
 
+/** The sidecar that records where each clip of a film sits (written by assemble, read by flow_qc). */
+export const timelineOf = (film: string) => film.replace(/\.mp4$/i, "") + ".timeline.json";
+
 export interface AssembleOptions {
   dir: string;
   clips?: string[];
@@ -604,6 +607,19 @@ export async function assemble(o: AssembleOptions): Promise<{ output: string; cl
       renameSync(fixed, output);
       lufs = await integratedLoudness(output);
     }
+  }
+  // Where each clip sits in the film, for flow_qc: a frozen frame right at a join is the hitch viewers notice, one
+  // anywhere else may be a deliberate still. Best effort: a film without it is still checked, just less precisely.
+  let at = 0;
+  const segments = infos.map((info, i) => {
+    const segment = { index: i, file: clips[i] ?? "end card", start: Number(at.toFixed(3)), end: Number((at + info.duration).toFixed(3)) };
+    at += info.duration;
+    return segment;
+  });
+  try {
+    writeFileSync(timelineOf(output), JSON.stringify({ film: output, duration: Number((at + hold).toFixed(3)), joins: segments.slice(1).map((s) => s.start), end_hold: Number(hold.toFixed(3)), segments }, null, 1));
+  } catch {
+    // Not worth failing a finished film over.
   }
   return {
     output, clips, duration: infos.reduce((sum, i) => sum + i.duration, 0) + hold, held_last_frame: Number(hold.toFixed(2)),

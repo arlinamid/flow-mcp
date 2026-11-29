@@ -855,3 +855,15 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
   scene), tile menu and the Download submenu (1K/2K; 4K disabled). The left menu of a project with no videos or
   uploads shows no Videos/Uploads entries, plus a new `Create tool`. Checked with a test MCP: lengths quoted 21
   (Omni 1.2 7 s 720p), 14 (12 s 360p) and 10 (Omni 1.1 6 s) with max_credits 0, and a free image made end to end; then a 5-image agent batch (5 of 5 from the agent, in order, agent off and confirm back on Always afterwards, 0 credits) and one paid Omni 1.2 Flash clip, 3 s at 360p for 3 credits (the user's OK): 360x640, 3.0 s with sound, clean at 8 frames a second.
+
+## Studio tools (2026-11-29, in progress)
+
+- src/studio/: media.ts (cancellable ffmpeg with progress, probe + faststart atom check, loudnorm-JSON loudness - ffmpeg 4.2
+  has no ebur128 framelog -, detectors, RMS envelope), platforms.ts (one platform table), qc.ts (flow_qc), deliver.ts
+  (flow_deliver), grade.ts (flow_grade), autocut.ts (flow_autocut), broll.ts (flow_broll), musicfit.ts (flow_music_fit).
+  All six are MCP tools and task tools. flow_assemble now writes <film>.timeline.json (joins) for flow_qc.
+- Verified directly (scratchpad qctest/delivertest/gradetest/studiotest): all pass. Fixes found on the way: captions
+  were broken on Windows (ffmpeg concat list needs forward slashes, entries relative); captions now take `safe`
+  margins (flow_captions `platform`), measured clear of TikTok's right 14%/bottom 25%; full-range (yuvj420p) sources
+  are converted to tv range; grade anchors levels at the midpoint; beat onsets corrected for the 81 ms window latency.
+- NOT done yet: MCP-level task tests of the studio tools, skills/README update for them, scripts/install-ffmpeg.* not run.

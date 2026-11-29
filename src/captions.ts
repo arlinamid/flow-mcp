@@ -92,6 +92,9 @@ export interface CaptionOptions {
   // better timed from each take heard on its own: heard whole, Last Train's train noise stretched "second date" over
   // 7 s and squeezed "Go. You'll miss" onto one instant, while each clip on its own was timed right.
   words?: Word[];
+  // Fractions of the frame's width an app covers at the sides (TikTok and Shorts put their buttons over the right 14%).
+  // The caption box narrows and shifts to sit inside what is left, and lines wrap to that width.
+  safe?: { left?: number; right?: number };
 }
 
 // The languages the panel offers, by their own names. whisper.cpp knows about 100; any other code works through the MCP.
@@ -594,7 +597,7 @@ function paginate(words: Word[], maxWords: number, maxChars: number, sep: string
   return pages;
 }
 
-function layout(heard: Word[], style: CaptionStyle, width: number, height: number, size: CaptionSize, letters: CaptionLetters, lead: number, lang: string): { pages: Word[][]; states: State[] } {
+function layout(heard: Word[], style: CaptionStyle, width: number, height: number, size: CaptionSize, letters: CaptionLetters, lead: number, lang: string, safe?: CaptionOptions["safe"]): { pages: Word[][]; states: State[] } {
   // A word's end is capped by its length: the speech model lets the last word of a line run on through laughter or a
   // train arriving, which kept "Adventurous!" and "To a second date." on screen for 7 s (Last Train).
   const longest = (t: string) => Math.min(1.4, 0.35 + 0.075 * t.replace(/[^\p{L}\p{N}]/gu, "").length);
@@ -606,7 +609,7 @@ function layout(heard: Word[], style: CaptionStyle, width: number, height: numbe
   const u = (Math.min(width, height) / 100) * scaleOf(size);
   // Capitals are wider than small letters, so fewer of them fit on a line.
   const wide = FULL_WIDTH.has(lang) ? 1 : CHAR_EM[style] * (letters === "capitals" && style !== "bold" ? 1.2 : letters !== "capitals" && style === "bold" ? 0.85 : 1);
-  const perLine = Math.max(8, Math.floor(boxWidth(style, width, height) / (FONT[style] * u * wide)));
+  const perLine = Math.max(8, Math.floor(capBox(style, width, height, safe).width / (FONT[style] * u * wide)));
   // Words written without spaces are short (は, を, 的), so a caption holds more of them.
   const pages = paginate(words, s.maxWords * (UNSPACED.has(lang) ? 3 : 1), perLine * 2, joiner(lang));
   // Capitals and lowercase read better without commas and full stops; question and exclamation marks stay.
@@ -649,6 +652,16 @@ function layout(heard: Word[], style: CaptionStyle, width: number, height: numbe
 const boxWidth = (style: CaptionStyle, width: number, height: number) =>
   width * (height > width ? 0.86 : style === "clean" || style === "boxed" ? 0.8 : 0.72);
 
+// The caption box: the style's usual width, narrowed to fit between the covered strips (with a 3% breathing margin on
+// each side), and centred in the uncovered part. Measured on TikTok: an 8-word clean line ran to 93% of the width,
+// under the side buttons, with the box centred on the whole frame.
+function capBox(style: CaptionStyle, width: number, height: number, safe?: CaptionOptions["safe"]): { width: number; center: number } {
+  const left = Math.min(0.4, Math.max(0, safe?.left ?? 0));
+  const right = Math.min(0.4, Math.max(0, safe?.right ?? 0));
+  const open = 1 - left - right;
+  return { width: Math.min(boxWidth(style, width, height), width * (open - (left || right ? 0.06 : 0))), center: (left + open / 2) * 100 };
+}
+
 function textOn(hex: string): string {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? "#111111" : "#FFFFFF";
@@ -668,7 +681,7 @@ function namesIn(words: Word[], extra: string[] = []): string[] {
   return [...names];
 }
 
-function pageHtml(style: CaptionStyle, o: { width: number; height: number; position: CaptionPosition; size: CaptionSize; color: string; letters: CaptionLetters; lang: string; names?: string[]; background?: string }): string {
+function pageHtml(style: CaptionStyle, o: { width: number; height: number; position: CaptionPosition; size: CaptionSize; color: string; letters: CaptionLetters; lang: string; names?: string[]; background?: string; safe?: CaptionOptions["safe"] }): string {
   const { width: W, height: H } = o;
   const vertical = H > W;
   const font = FONT[style] * (Math.min(W, H) / 100) * scaleOf(o.size);
@@ -696,7 +709,7 @@ function pageHtml(style: CaptionStyle, o: { width: number; height: number; posit
   const lang = /^[a-z]{2,3}$/.test(o.lang) ? o.lang : "en";
   return `<!doctype html><html lang="${lang}"${RTL.has(lang) ? ' dir="rtl"' : ""}><head><meta charset="utf-8"><style>
 html,body{margin:0;width:${W}px;height:${H}px;overflow:hidden;background:${o.background ? `#000 url(${o.background}) center/100% 100% no-repeat` : "transparent"}}
-.cap{position:absolute;left:50%;width:${boxWidth(style, W, H)}px;text-align:center;text-wrap:balance;--hl:${o.color};--on:${textOn(o.color)};${place};-webkit-font-smoothing:antialiased}
+.cap{position:absolute;left:${capBox(style, W, H, o.safe).center.toFixed(3)}%;width:${capBox(style, W, H, o.safe).width}px;text-align:center;text-wrap:balance;--hl:${o.color};--on:${textOn(o.color)};${place};-webkit-font-smoothing:antialiased}
 .inner{display:block;transform-origin:50% 60%}
 ${css}
 .cap{text-transform:${{ as_said: "none", capitals: "uppercase", lowercase: "lowercase" }[o.letters]}}
@@ -777,7 +790,7 @@ export async function previewCaptions(video: string, opts: CaptionOptions): Prom
   const info = await probe(video);
   const { transcript, words } = await timedWords(video, o);
   const lang = transcript.language;
-  const { pages, states } = layout(words, o.style, info.width, info.height, o.size, lettersOf(o), o.lead ?? LEAD, lang);
+  const { pages, states } = layout(words, o.style, info.width, info.height, o.size, lettersOf(o), o.lead ?? LEAD, lang, o.safe);
   // A caption of a few words, about a third of the way in, mid-sentence.
   const want = (pages[0]?.[0].start ?? 0) + ((pages.at(-1)?.at(-1)?.end ?? 0) - (pages[0]?.[0].start ?? 0)) * 0.33;
   const page = pages.filter((p) => p.length >= Math.min(2, CAPTION_STYLES[o.style].maxWords)).sort((p, q) => Math.abs(p[0].start - want) - Math.abs(q[0].start - want))[0] ?? pages[0];
@@ -791,7 +804,7 @@ export async function previewCaptions(video: string, opts: CaptionOptions): Prom
   await run(FFMPEG, ["-v", "error", "-y", "-ss", at.toFixed(3), "-i", video, "-frames:v", "1", "-q:v", "3", frame], BIG);
   const background = `data:image/jpeg;base64,${readFileSync(frame).toString("base64")}`;
   const image = join(CACHE_DIR, `preview-${key}.jpg`);
-  await withPage(info.width, info.height, pageHtml(o.style, { ...info, position: o.position, size: o.size, color: pickColor(o), letters: lettersOf(o), lang, names: namesIn(words, o.names), background }), async (p) => {
+  await withPage(info.width, info.height, pageHtml(o.style, { ...info, position: o.position, size: o.size, color: pickColor(o), letters: lettersOf(o), lang, names: namesIn(words, o.names), safe: o.safe, background }), async (p) => {
     if (state) await p.evaluate((s) => (window as unknown as { paint: (s: unknown) => void }).paint(s), state);
     await p.screenshot({ path: image, type: "jpeg", quality: 85 });
   });
@@ -826,14 +839,14 @@ export async function burnCaptions(video: string, opts: CaptionOptions, output: 
   const { transcript, words } = await timedWords(video, o);
   const lang = transcript.language;
   const sep = joiner(lang);
-  const { pages, states } = layout(words, o.style, info.width, info.height, o.size, lettersOf(o), o.lead ?? LEAD, lang);
+  const { pages, states } = layout(words, o.style, info.width, info.height, o.size, lettersOf(o), o.lead ?? LEAD, lang, o.safe);
   if (!states.length) throw new Error("There are no words to put on screen.");
 
   const work = mkdtempSync(join(tmpdir(), "flow-captions-"));
   try {
     // Draw every distinct caption once, as a transparent picture the size of the video.
     const files = new Map<string, string>();
-    await withPage(info.width, info.height, pageHtml(o.style, { ...info, position: o.position, size: o.size, color: pickColor(o), letters: lettersOf(o), lang, names: namesIn(words, o.names) }), async (p) => {
+    await withPage(info.width, info.height, pageHtml(o.style, { ...info, position: o.position, size: o.size, color: pickColor(o), letters: lettersOf(o), lang, names: namesIn(words, o.names), safe: o.safe }), async (p) => {
       await p.screenshot({ path: join(work, "blank.png"), omitBackground: true });
       for (const s of states) {
         const id = JSON.stringify([s.words, s.active, s.scale]);
@@ -846,16 +859,21 @@ export async function burnCaptions(video: string, opts: CaptionOptions, output: 
     });
 
     // Play those pictures as a second video track with exact timings, and lay it over the original.
+    // Entries stay relative to the list, and the list itself is passed with forward slashes: ffmpeg's concat reader
+    // (4.2 at least) only splits paths on "/", so on Windows it could not find the folder of a backslashed list and
+    // every entry failed ("Impossible to open 'blank.png'"), which broke captions on every PC. Absolute entries do not
+    // help there: it does not see "C:/..." as absolute and prefixes the folder again. Quotes are escaped the concat way.
+    const listPath = (file: string) => file.replace(/'/g, "'\\''");
     const lines = ["ffconcat version 1.0"];
     let t = 0;
-    const add = (file: string, dur: number) => lines.push(`file '${file}'`, `duration ${dur.toFixed(3)}`);
+    const add = (file: string, dur: number) => lines.push(`file '${listPath(file)}'`, `duration ${dur.toFixed(3)}`);
     for (const s of states) {
       if (s.from - t > 0.0005) add("blank.png", s.from - t);
       add(files.get(JSON.stringify([s.words, s.active, s.scale]))!, s.to - s.from);
       t = s.to;
     }
     add("blank.png", Math.max(0.05, info.duration - t + 1));
-    lines.push("file 'blank.png'");
+    lines.push(`file '${listPath("blank.png")}'`);
     writeFileSync(join(work, "captions.ffconcat"), lines.join("\n") + "\n");
 
     await run(
@@ -863,7 +881,7 @@ export async function burnCaptions(video: string, opts: CaptionOptions, output: 
       [
         "-v", "error", "-y",
         "-i", video,
-        "-f", "concat", "-safe", "0", "-i", join(work, "captions.ffconcat"),
+        "-f", "concat", "-safe", "0", "-i", join(work, "captions.ffconcat").replace(/\\/g, "/"),
         "-filter_complex", "[0:v][1:v]overlay=0:0:format=auto:eof_action=pass[v]",
         "-map", "[v]", "-map", "0:a?",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",

@@ -971,3 +971,10 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
 - BUG FOUND AND FIXED on that run: flow_generate numbered its image after the queued jobs' stems, counting a queued
   4-image agent batch as ONE scene, so the sheet was saved as scene-02.jpeg over the batch's second image.
   lastSceneNumber() now counts every scene of an agent batch (generate and nextStem). Unit-checked with a stub queue.
+- PAID STORYBOARD TEST (the user's OK, 12 credits): LanternBoard storyboard-01.png (4 annotated Nano Banana panels,
+  seconds 3/2/3/3) as the ONLY reference image, cuts: true, Omni 1.2 Flash 11 s 360p, photoreal woman described in the
+  prompt + prompt_clause. Done in 108 s, 12 credits (Flow's quote = the cap). Cuts at 3.0 / 4.96 / 8.0 s - exactly the
+  panel seconds; every shot had its panel's size and move (wide push-in, close-up lighter, low angle tilt-up release,
+  extreme wide over the city); no arrows, labels or frames in the picture; release clean at 8 fps. Flaw: the lantern
+  already glowed in shot 1 - state between panels has to be written in the prompt. Image references (the PNG) upload
+  without the video rights dialog. Clip: scratchpad nb/out/LanternBoard/scene-05.mp4; Flow tile LanternBoard-scene-05.

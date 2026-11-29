@@ -1,6 +1,6 @@
 # Writing clips that Flow renders well
 
-Rules that name a cost were measured in Flow, at that price. The rest come from published Omni guides (see Sources at the end).
+Rules that name a cost were measured in Flow, at that price. Previs (storyboards, blocking) follows the ComfyUI storyboard workflow and the Higgsfield x Blender workflow (AI Border, 2026), adapted to Flow. The rest come from published Omni guides (see Sources at the end).
 
 Check every paid batch with `flow_prompt_check` first: free, never touches Flow, shows the exact prompt Flow will get (with the clauses flow-mcp adds) and flags the problems below.
 
@@ -27,11 +27,17 @@ Camera words Omni follows literally:
 - Lenses: 24 mm wide, 35 mm, 50 mm natural, 85 mm portrait, 135 mm compressed, shallow depth of field.
 - Texture: natural smartphone zoom, film camera, webcam style (presets in `flow_techniques`).
 
+## Previs before credits
+Two free local tools direct a shot before anything is spent:
+- **`flow_storyboard`**: stills (free Nano Banana images or sketches) become a numbered sheet. Each panel carries its shot size and camera move ("EXTREME LOW ANGLE · PUSH IN"), red arrows for where people and objects go, blue arrows for the camera, a legend and notes ("attacker is quick, defenders react late"). Panels come from free Nano Banana 2.1 stills in one style ("black and white pencil storyboard sketch, faceless wooden-mannequin figure, no text, no arrows, no border"). For a quick draft, Nano Banana 2.1 can also draw the WHOLE sheet in one free image when the prompt spells out every panel's caption, content and arrows plus a red ACTION / blue CAMERA legend. It gets the captions right but less exact than `flow_storyboard` (one test had an extra hand and a lost camera angle), so look before using it. With ONE panel it is a direction frame: the same marks drawn on a single still ("turns to camera", "hair moves"). Attach the PNG as a reference image, never as `first_frame` (the arrows would end up in the video). End the prompt with the `prompt_clause` it returns, describe the real characters and setting, and give a sheet `cuts: true` and a duration that fits all its panels.
+- **`flow_blocking`**: a rough 3D rehearsal rendered to an mp4: mannequins, car and box stand-ins moving along keyframed paths, and a keyframed camera (position, look point, lens in mm, optional hand-held wobble). Check its contact sheet, then pass it as `reference_videos: [{ video, use: "blocking" }]`. Write a prompt that says what each stand-in is and describes the whole look, plus images of the subject, place or style as references when you have them. Text alone often leaves the camera path unfinished; a rehearsal fixes the path, the distance to the subject and the end frame. The same rehearsal can be reused for other characters, places or styles.
+
 ## Videos as ingredients (`reference_videos`, Omni only)
 A video can go in as an ingredient, trimmed to the part that matters (`from`, `to` in seconds), with ONE job:
 - `edit`: change this part of the video and keep everything else (the people, timing, camera, sound). Unlike `flow_edit`, Flow shows a price first, and only the trimmed part is redone.
 - `motion`: copy how the people in it move, performed by this scene's characters.
 - `camera`: copy its camera move onto this scene.
+- `blocking`: a `flow_blocking` rehearsal; copy its camera path, framing, positions and timing, render the real look.
 - `likeness`: the person or object to keep (a short span, 3 s or less, works best).
 - `style`: only its look.
 

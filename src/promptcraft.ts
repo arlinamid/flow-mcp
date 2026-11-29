@@ -23,7 +23,7 @@ export interface SceneText {
   first_frame?: string;
   last_frame?: string;
   chain_previous?: boolean;
-  reference_videos?: { video: string; from?: number; to?: number; use?: "edit" | "motion" | "camera" | "likeness" | "style" }[];
+  reference_videos?: { video: string; from?: number; to?: number; use?: "edit" | "motion" | "camera" | "blocking" | "likeness" | "style" }[];
 }
 
 const ORDINAL = ["first", "second", "third"];
@@ -41,6 +41,8 @@ function videoRoles(videos: NonNullable<SceneText["reference_videos"]>): string 
           return ` Copy the body movement, poses and timing of the people in ${n} exactly, performed by this scene's own characters in this scene's own setting; take nothing else from it.`;
         case "camera":
           return ` Copy the camera movement of ${n} exactly - its path, direction, speed, framing changes and timing - while filming this scene's own subject and setting; take nothing else from it.`;
+        case "blocking":
+          return ` ${n.charAt(0).toUpperCase() + n.slice(1)} is a rough 3D rehearsal of this shot: copy its camera path, framing, lens and speed and the positions, paths and timing of every moving shape exactly. The plain shapes are stand-ins for the people and things this prompt describes; render them, the setting and the light as described here, and never show grey blocks, mannequins or a grid.`;
         case "likeness":
           return ` The person or object in ${n} is the reference for appearance only: same face, build, clothes and details; stage everything else as this prompt describes.`;
         case "style":
@@ -174,6 +176,16 @@ export function adviseScene(scene: SceneText): string[] {
     }
     if (editing && p.split(/\s+/).length > 70) out.push("An edit prompt that re-describes the whole scene gets it redrawn. Say only what changes; flow-mcp already tells it to keep everything else.");
   }
+  if (vids.some((v) => v.use === "blocking") && p.split(/\s+/).length < 25) {
+    out.push("A blocking rehearsal pins where things move, not what they look like. Say what each stand-in really is and describe the setting, characters, light and materials in full.");
+  }
+  const BOARD = /(?:storyboard|direction)[-\w]*\.png$/i;
+  const boards = (scene.reference_images ?? []).filter((r) => BOARD.test(r));
+  if (boards.length) {
+    if (!/storyboard|direction frame|arrows/i.test(p)) out.push("A storyboard or direction frame is attached but the prompt never mentions it: end the prompt with the prompt_clause flow_storyboard returned.");
+    if (!scene.cuts && /storyboard sheet/i.test(p)) out.push("A storyboard sheet means several shots: set cuts: true, or the one-continuous-shot clause fights the panels.");
+  }
+  if (scene.first_frame && BOARD.test(scene.first_frame)) out.push("An annotated frame used as first_frame puts its arrows and labels in the video. Pass it in reference_images instead.");
   if (!editing && !SOUND.test(p)) {
     out.push("Nothing says what we hear. Omni fills silence with generic background music: name the sound (ambience, effects, music) or write 'no music, only natural sound'.");
   }

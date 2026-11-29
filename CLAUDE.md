@@ -938,3 +938,36 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
 - Detail rule (replaces "intent, not instructions"): describe setting, characters (every clip) and light in full, the
   camera in cinematographer's terms (shot size, lens mm, height/angle, ONE move with direction, speed and end frame), and
   what must not change; leave out only physics and everyday knowledge. Camera vocabulary list in playbook + PROMPTS.md.
+
+## Previs: storyboards and 3D blocking (2026-11-29, the user sent two samples)
+
+- Samples studied with yt-dlp (frames + YouTube auto captions; no whisper on this PC): a ComfyUI reel (8-panel pencil
+  storyboard with mannequins, each panel "N SHOT · MOVE", red arrows = action/ball path, blue = camera, legend, notes box,
+  one 11 s Seedance clip following it panel by panel) and AI Border's "I Directed AI Video Inside Blender" (Higgsfield
+  Blender plugin: grey primitives + camera path rendered as a cheap mp4 "motion blueprint", uploaded as the video
+  reference with subject/place/style images and the look in words; text-only versions left the camera path unfinished;
+  the rehearsal is reusable for other looks; it ends on one still with hand-drawn notes, "turn to camera").
+- src/previs.ts, both in a headless system Chrome with a throwaway profile, served from a made-up origin
+  (http://flow-mcp.previs: three.js from node_modules via ctx.route, local images only when named):
+  renderBlocking - three.js 0.187.0 (npm, pinned) with SwiftShader WebGL; shapes person (mannequin with arms, a nose
+  shows facing), car, box, sphere, cylinder, cone, wall; Catmull-Rom paths through timed keys, faces its direction of
+  travel unless `face` is given; camera keys {at, look, lens mm (full-frame vertical FOV)}, `handheld` wobble, `ease`;
+  frames rendered one by one (toDataURL jpeg) and piped into ffmpeg at 24 fps; plus an 8-frame contact sheet.
+  Measured: 6 s 1280x720 in 18 s, 4 s 720x1280 in 15 s. renderStoryboard - HTML/SVG sheet (numbered panels, labels,
+  seconds, red/blue arrows with curves through 3+ points, circled marks, legend, notes) or ONE panel = a direction
+  frame drawn on the still; returns prompt_clause. Labels near an edge flip inside; the page needs <meta charset> (the
+  "·" came out "Â·" without it).
+- MCP: flow_blocking (task tool), flow_storyboard; reference_videos use "blocking" (clause: copy camera path, framing,
+  lens, speed, positions and timing; stand-ins become what the prompt describes; never show grey blocks or a grid);
+  advice for a short prompt with blocking, a storyboard/direction PNG attached without its clause, a sheet without
+  cuts: true, an annotated frame used as first_frame (its arrows would be in the video). Run in the caller like narrate.
+- A blocking mp4 is a LOCAL video, so uploading it meets Flow's rights dialog until the user answers it once.
+- Verified: scratchpad previs_mcp.mjs through MCP (33 tools). NOT verified: how closely Omni follows a blocking video or a
+  storyboard sheet in Flow (needs a paid clip).
+- Tried with free Nano Banana 2.1 (LanternBoard, scratch project, 0 credits): flow_agent_images made 4 pencil-mannequin
+  panels in order (169 s, collection ZIP), flow_storyboard laid them out with labels/arrows/notes (1.6 s). Nano Banana
+  2.1 alone also drew a whole 4-panel sheet in one image (60 s) with every caption spelled right, red/blue arrows and a
+  legend - but an extra hand in panel 2 and panel 4's top-down angle lost. Both routes are in the playbook.
+- BUG FOUND AND FIXED on that run: flow_generate numbered its image after the queued jobs' stems, counting a queued
+  4-image agent batch as ONE scene, so the sheet was saved as scene-02.jpeg over the batch's second image.
+  lastSceneNumber() now counts every scene of an agent batch (generate and nextStem). Unit-checked with a stub queue.

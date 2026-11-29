@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { envMode, getFlowPage, preferredMode, restartFlowChrome, runningMode, savePreferredMode } from "./chrome.js";
 import { assemble, voiceTrack } from "./assemble.js";
@@ -14,6 +14,7 @@ import { characterLook, createCharacter, createProject, downloadAsset, downloadC
 import { JobQueue, type Job } from "./queue.js";
 import { BIN, COMPUTER, moveToBin } from "./platform.js";
 import { TECHNIQUES, techniqueById } from "./techniques.js";
+import { renderBlocking, renderStoryboard, nextName } from "./previs.js";
 import { adviseEdit, adviseScene, clipSeconds, composeEditPrompt, composePrompt, secondsFor, spokenWords } from "./promptcraft.js";
 
 export const OUTPUT_ROOT = process.env.FLOW_MCP_OUTPUT ?? join(homedir(), "flow-mcp-out");
@@ -66,9 +67,9 @@ const sceneSchema = z.object({
         from: z.number().min(0).optional().describe("Use the video from this second (Flow's trim start). Default: its start."),
         to: z.number().positive().optional().describe("Use the video up to this second (Flow's trim end). Default: its end."),
         use: z
-          .enum(["edit", "motion", "camera", "likeness", "style"])
+          .enum(["edit", "motion", "camera", "blocking", "likeness", "style"])
           .optional()
-          .describe("What the video is for, said to the model in words: edit = change this part of the video and keep everything else; motion = copy how the people move; camera = copy the camera move; likeness = the person or object to keep; style = only its look."),
+          .describe("What the video is for, said to the model in words: edit = change this part of the video and keep everything else; motion = copy how the people move; camera = copy the camera move; blocking = a flow_blocking rehearsal: copy its camera path, framing, positions and timing, render the real look the prompt describes; likeness = the person or object to keep; style = only its look."),
       }),
     )
     .max(3)
@@ -454,6 +455,64 @@ export const shapes = {
     voice: z.string().optional().describe("Flow voice name, e.g. 'Charon' (male, informative) or 'Aoede' (female, breezy)."),
   },
   techniques: { category: z.enum(["camera", "product", "transition", "effect", "image"]).optional() },
+  blocking: {
+    project: z.string().min(1).describe("Local folder the rehearsal video is saved in."),
+    output_name: z.string().optional().describe("File name (default blocking-NN.mp4)."),
+    duration: z.number().min(1).max(15).default(6).describe("Seconds, 1-15: make it the length the clip should be."),
+    aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+    actors: z
+      .array(
+        z.object({
+          name: z.string().min(1),
+          shape: z.enum(["person", "car", "box", "sphere", "cylinder", "cone", "wall"]).describe("person = a 1.75 m mannequin whose nose shows where it faces; car = a 4.4 m car block."),
+          color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("Hex colour; give each moving thing its own so the model can tell them apart."),
+          size: z.tuple([z.number().positive(), z.number().positive(), z.number().positive()]).optional().describe("[width, height, depth] in metres (person: height only matters)."),
+          keys: z
+            .array(z.object({ t: z.number().min(0), at: z.tuple([z.number(), z.number(), z.number()]).describe("[x, y, z] in metres; y is up, the ground is y = 0, the camera usually looks toward -z."), face: z.number().optional().describe("Heading in degrees (0 = toward +z, 90 = toward +x). Left out: it faces where it moves.") }))
+            .min(1)
+            .describe("Where it is at each moment; smooth curves pass through the keys. One key = it stands still."),
+        }),
+      )
+      .min(1)
+      .max(16),
+    camera: z.object({
+      keys: z
+        .array(z.object({ t: z.number().min(0), at: z.tuple([z.number(), z.number(), z.number()]).describe("Camera position, metres."), look: z.tuple([z.number(), z.number(), z.number()]).describe("The point it looks at."), lens: z.number().min(10).max(300).optional().describe("Focal length in mm (full frame); 24 wide, 35 default, 50 natural, 85 portrait.") }))
+        .min(1)
+        .describe("The camera move as keyframes: a crane down is a high key then a low one; an orbit is keys around the subject with the same look point."),
+      handheld: z.number().min(0).max(1).optional().describe("0 = perfectly smooth, 1 = strong hand-held wobble."),
+      ease: z.enum(["smooth", "linear"]).optional().describe("smooth (default) eases in at the start and out at the end."),
+    }),
+    ground: z.object({ color: z.string().optional(), grid: z.boolean().optional() }).optional(),
+    background: z.string().optional().describe("Sky colour, hex."),
+  },
+  storyboard: {
+    project: z.string().min(1).describe("Local folder the sheet is saved in."),
+    output_name: z.string().optional().describe("File name (default storyboard-NN.png)."),
+    title: z.string().max(80).optional(),
+    panels: z
+      .array(
+        z.object({
+          image: z.string().optional().describe("Absolute path of the panel's picture (a free Nano Banana still or sketch). Without one the panel shows its `action` text."),
+          shot: z.string().max(40).optional().describe("Shot size / angle, e.g. 'extreme low angle', 'over the shoulder'."),
+          camera: z.string().max(40).optional().describe("Camera move, e.g. 'push in', 'pan right', 'static'."),
+          action: z.string().max(140).optional().describe("One line on what happens."),
+          seconds: z.number().positive().max(15).optional().describe("How long this shot runs."),
+          arrows: z
+            .array(z.object({ kind: z.enum(["action", "camera"]).describe("action = red (where people/objects go), camera = blue (how the camera moves)."), points: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).min(2).max(8).describe("[x, y] as fractions of the panel, 0,0 = top left; 3+ points make a curve."), label: z.string().max(40).optional() }))
+            .max(6)
+            .optional(),
+          marks: z.array(z.object({ at: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]), label: z.string().max(40) })).max(6).optional().describe("Circled spots with a word: 'hair moves', 'CREAK'."),
+        }),
+      )
+      .min(1)
+      .max(12)
+      .describe("One panel = an annotated direction frame (arrows drawn on that one picture). Several = a numbered storyboard sheet."),
+    notes: z.array(z.string().max(120)).max(8).optional().describe("Notes box on a sheet: pace, mood, what matters ('attacker is quick', 'dust, weight, momentum')."),
+    columns: z.number().int().min(1).max(4).optional(),
+    aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9").describe("The shape of each panel: the clip's shape."),
+    legend: z.boolean().optional().describe("Show the red/blue legend on a sheet (default true)."),
+  },
   prompt_check: {
     scenes: z
       .array(sceneSchema)
@@ -464,6 +523,16 @@ export const shapes = {
 };
 
 type Args<K extends keyof typeof shapes> = z.infer<z.ZodObject<(typeof shapes)[K]>>;
+
+// The highest file number a queued job will write. An agent batch is ONE job that writes scene-NN for every scene, so
+// counting it as one number let a flow_generate queued behind a 4-image batch save its image as scene-02, over the
+// batch's second image (2026-11-29, LanternBoard).
+const lastSceneNumber = (j: Job) => {
+  const base = Number(j.params.file_stem.match(/\d+/)?.[0] ?? 0);
+  const scenes = j.params.agent_scenes;
+  if (!scenes?.length) return base;
+  return Math.max(base, ...(j.params.agent_numbers ?? scenes.map((_, i) => base + i)));
+};
 
 export const jobView = ({ id, status, params, files, attempts, credits, progress, note, error, failed_scenes }: Job) => ({
   id,
@@ -494,6 +563,8 @@ export interface Core {
   assemble(a: Args<"assemble">): Promise<unknown>;
   techniques(a: Args<"techniques">): Promise<unknown>;
   prompt_check(a: Args<"prompt_check">): Promise<unknown>;
+  blocking(a: Args<"blocking">): Promise<unknown>;
+  storyboard(a: Args<"storyboard">): Promise<unknown>;
   voices(): Promise<unknown>;
   narrate(a: Args<"narrate">): Promise<unknown>;
   new_project(a: Args<"new_project">): Promise<unknown>;
@@ -635,7 +706,7 @@ export class LocalCore implements Core {
     const output_dir = projectDir(project);
     // Continue numbering after whatever is already on disk or queued, so reruns never overwrite earlier scenes.
     const onDisk = existsSync(output_dir) ? readdirSync(output_dir).map((f) => Number(f.match(/^scene-(\d+)/)?.[1] ?? 0)) : [];
-    const queued = this.queue.list().filter((j) => j.params.output_dir === output_dir).map((j) => Number(j.params.file_stem.match(/\d+/)?.[0] ?? 0));
+    const queued = this.queue.list().filter((j) => j.params.output_dir === output_dir && j.params.file_stem.startsWith("scene")).map(lastSceneNumber);
     const offset = Math.max(0, ...onDisk, ...queued);
     const jobs: Job[] = [];
     const advice: { scene: number; advice: string[] }[] = [];
@@ -768,7 +839,7 @@ export class LocalCore implements Core {
 
   private nextStem(output_dir: string, prefix: string): string {
     const onDisk = existsSync(output_dir) ? readdirSync(output_dir).map((f) => Number(f.match(new RegExp(`^${prefix}-(\\d+)`))?.[1] ?? 0)) : [];
-    const queued = this.queue.list().filter((j) => j.params.output_dir === output_dir && j.params.file_stem.startsWith(prefix)).map((j) => Number(j.params.file_stem.match(/\d+/)?.[0] ?? 0));
+    const queued = this.queue.list().filter((j) => j.params.output_dir === output_dir && j.params.file_stem.startsWith(prefix)).map(lastSceneNumber);
     return `${prefix}-${String(Math.max(0, ...onDisk, ...queued) + 1).padStart(2, "0")}`;
   }
 
@@ -897,6 +968,8 @@ export class LocalCore implements Core {
 
   voices = voicesHere;
   prompt_check = promptCheckHere;
+  blocking = blockingHere;
+  storyboard = storyboardHere;
   narrate = narrateHere;
 
   async techniques({ category }: Args<"techniques">) {
@@ -906,6 +979,36 @@ export class LocalCore implements Core {
 
 // Narration never touches Chrome, so it runs in whichever process gets the call. A client then never depends on the
 // owner's code: Claude Desktop's own flow-mcp process can be a release behind until the user restarts the app.
+const fileIn = (project: string, name: string | undefined, stem: string, ext: string) => {
+  const dir = projectDir(project);
+  if (!name) return nextName(dir, stem, ext);
+  const clean = basename(name).replace(/[^\w.-]+/g, "_").replace(new RegExp(`(\\.${ext})?$`, "i"), `.${ext}`);
+  return join(dir, clean);
+};
+
+// Free and local: a rough 3D rehearsal of the shot (three.js, grey stand-ins, keyframed camera) as an mp4.
+export async function blockingHere(a: Args<"blocking">) {
+  const late = [...a.actors.flatMap((x) => x.keys), ...a.camera.keys].find((k) => k.t > a.duration);
+  if (late) throw new Error(`A key at ${late.t} s is past the ${a.duration} s duration.`);
+  const r = await renderBlocking({ ...a, output: fileIn(a.project, a.output_name, "blocking", "mp4") });
+  return {
+    ...r,
+    next: `Look at contact_sheet (8 frames across the shot) before using it. Then generate with reference_videos: [{ video: "${r.output.replace(/\\/g, "/")}", use: "blocking" }] and a prompt that says what each stand-in really is and the full look (setting, characters, light, weather, materials), with images of the subject, place or style as reference_images if you have them. Uploading it needs the user to have answered Flow's 'Rights to use this video' prompt once. The clip runs as long as the rehearsal.`,
+  };
+}
+
+// Free and local: an annotated direction frame (one panel) or a numbered storyboard sheet, as a PNG.
+export async function storyboardHere(a: Args<"storyboard">) {
+  const r = await renderStoryboard({ ...a, output: fileIn(a.project, a.output_name, "storyboard", "png") });
+  return {
+    ...r,
+    next:
+      r.panels > 1
+        ? `Look at the sheet, then generate ONE video scene with reference_images: ["${r.output.replace(/\\/g, "/")}"], cuts: true, a duration that fits all panels, and a prompt that describes the real characters and setting and ends with prompt_clause.`
+        : `Look at the frame, then generate with reference_images: ["${r.output.replace(/\\/g, "/")}"] (as a reference, NOT as first_frame, or the arrows end up in the video) and a prompt that describes the scene and ends with prompt_clause.`,
+  };
+}
+
 // Free and local: the exact prompt each scene would send, and what to fix before credits are spent.
 export async function promptCheckHere({ scenes }: Args<"prompt_check">) {
   const unknown = scenes.find((s) => s.technique && !techniqueById(s.technique));

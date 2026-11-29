@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
-export type VideoUse = "motion" | "camera" | "edit" | "likeness" | "style";
+export type VideoUse = "motion" | "camera" | "edit" | "blocking" | "likeness" | "style";
 export interface ReferenceVideo {
   video: string;
   from?: number;

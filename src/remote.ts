@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { captionPreviewHere, captionSetupHere, captionsHere, narrateHere, presenterHere, promptCheckHere, transcribeHere, voicesHere, type Core } from "./core.js";
+import { captionPreviewHere, captionSetupHere, captionsHere, narrateHere, presenterHere, promptCheckHere, blockingHere, storyboardHere, transcribeHere, voicesHere, type Core } from "./core.js";
 import { PORT, TOKEN_FILE } from "./server.js";
 
 // Used when another flow-mcp process (Studio or a second Claude client) already owns the Flow tab and queue.
@@ -27,6 +27,8 @@ export class RemoteCore implements Core {
   // Run here, not in the owner: they never touch Chrome, and the owner may be running older code.
   voices = voicesHere;
   prompt_check = promptCheckHere;
+  blocking = blockingHere;
+  storyboard = storyboardHere;
   narrate = narrateHere;
   new_project = (a: unknown) => call("new_project", a);
   character = (a: unknown) => call("character", a);

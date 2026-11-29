@@ -12,6 +12,7 @@ description: Plan, generate and cut a short film or story video with Google Flow
 ## 2. Cast and keyframes (free)
 - Recurring people: `flow_character` with `describe` (a drawn character), then use `asset:<name>` in a scene's `reference_images`. A character made from an uploaded photo of a real-looking person can make stills but Flow may refuse every video with it.
 - Make stills first with `flow_generate` scenes of `type: "image"` (0 credits) or `flow_agent_images` for many at once. Use them as `first_frame` / `last_frame` for controlled shots.
+- Previs (free): `flow_storyboard` turns those stills into a numbered sheet with action and camera arrows, or marks up one still; `flow_blocking` renders a 3D rehearsal of the camera path and the movement. Both go in as references (see PROMPTS.md).
 
 ## 3. Write the clips
 Follow [references/PROMPTS.md](references/PROMPTS.md). The essentials:

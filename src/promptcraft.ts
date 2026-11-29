@@ -135,6 +135,8 @@ export function composePrompt(scene: SceneText): string {
 }
 
 const SOUND = /\b(sound|sounds|audio|music|musical|song|beat|silence|silent|quiet|ambien(?:ce|t)|room tone|noise|hum|says?|said|speaks?|saying|whispers?|shouts?|voice|voiceover|narrat|dialogue|foley|footsteps|wind|rain|birds?|traffic|crowd noise|hear|heard)\b/i;
+// Words that say how a shot is lit. Without any, Omni picks a flat, generic light, and takes of one scene stop matching.
+const LIGHT = /\b(light|lights|lit|lighting|backlit|backlight|sun|sunlight|sunny|sunset|sunrise|dusk|dawn|twilight|golden hour|blue hour|night|moon|moonlight|lamp|lamps|lantern|neon|candle|candlelight|torch|headlights|shadow|shadows|silhouette|rim light|key light|overcast|cloudy|daylight|window light|fluorescent|glow|glowing|bright|dark|dim|haze|fog|mist|low-key|high-key|chiaroscuro)\b/i;
 const NUMBER: Record<string, number> = { four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, dozen: 12 };
 const PEOPLE = /\b(\d{1,2}|four|five|six|seven|eight|nine|ten|twelve|a dozen)\s+(?:[a-z-]+\s+)?(people|persons|men|women|kids|children|friends|dancers|players|characters|soldiers|students|guests|runners|workers)\b/gi;
 
@@ -192,6 +194,11 @@ export function adviseScene(scene: SceneText): string[] {
     if (!scene.cuts && /storyboard sheet/i.test(p)) out.push("A storyboard sheet means several shots: set cuts: true, or the one-continuous-shot clause fights the panels.");
   }
   if (scene.first_frame && BOARD.test(scene.first_frame)) out.push("An annotated frame used as first_frame puts its arrows and labels in the video. Pass it in reference_images instead.");
+  if (!editing && !LIGHT.test(p)) {
+    out.push(vids.some((v) => v.use === "blocking")
+      ? "Nothing says how the shot is lit. Paste flow_blocking's light_text (where the light falls against the camera at the start and the end) and name the source and quality."
+      : "Nothing says how the shot is lit: Omni then picks a flat, generic light and takes stop matching. Name the source, its direction against the camera, its quality and the time of day ('low warm sun from frame left, long soft shadows'; 'a single desk lamp, the room dark around it').");
+  }
   if (!editing && !SOUND.test(p)) {
     out.push("Nothing says what we hear. Omni fills silence with generic background music: name the sound (ambience, effects, music) or write 'no music, only natural sound'.");
   }

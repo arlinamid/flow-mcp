@@ -31,12 +31,25 @@ export interface BlockingSpec {
   camera: { keys: CameraKey[]; handheld?: number; ease?: "smooth" | "linear" };
   ground?: { color?: string; grid?: boolean };
   background?: string;
+  /** How the rehearsal is lit, and so what light_text tells Flow. `from` points from the scene toward the light. */
+  light?: { preset?: LightPreset; from?: Vec3; notes?: string };
 }
+
+export type LightPreset = "day" | "golden" | "dusk" | "night" | "overcast" | "studio";
+// Colours and strengths for the render, a default direction (from the scene toward the light), and the words for Flow.
+export const LIGHTS: Record<LightPreset, { sun: string; si: number; sky: string; ground: string; up: string; hi: number; from: Vec3; words: string }> = {
+  day: { sun: "#ffffff", si: 2.4, sky: "#b9c8d8", ground: "#666666", up: "#ffffff", hi: 2.0, from: [12, 20, 8], words: "clear daylight, a bright sun" },
+  golden: { sun: "#ffb070", si: 2.8, sky: "#e8b98a", ground: "#553322", up: "#ffd6a0", hi: 1.2, from: [8, 3, -30], words: "golden hour: a low, warm sun" },
+  dusk: { sun: "#8899ff", si: 0.9, sky: "#4b5675", ground: "#221a22", up: "#6677aa", hi: 0.9, from: [8, 2, -30], words: "dusk: cool blue light, the sun just gone, a faint warm glow on the horizon" },
+  night: { sun: "#7a90d0", si: 0.5, sky: "#10141f", ground: "#050508", up: "#223355", hi: 0.5, from: [-10, 15, -8], words: "night: cool moonlight, deep shadows" },
+  overcast: { sun: "#ffffff", si: 0.6, sky: "#c3c8cc", ground: "#777777", up: "#e8eef2", hi: 2.6, from: [5, 25, 5], words: "overcast: soft, even light with almost no shadows" },
+  studio: { sun: "#ffffff", si: 2.6, sky: "#2a2a2a", ground: "#444444", up: "#ffffff", hi: 1.2, from: [-6, 8, 6], words: "studio light: one soft key light against a dark background" },
+};
 
 export type ArrowKind = "action" | "camera";
 export interface Arrow { kind: ArrowKind; points: [number, number][]; label?: string }
 export interface Mark { at: [number, number]; label: string }
-export interface Panel { image?: string; shot?: string; camera?: string; action?: string; seconds?: number; arrows?: Arrow[]; marks?: Mark[] }
+export interface Panel { image?: string; shot?: string; camera?: string; action?: string; light?: string; seconds?: number; arrows?: Arrow[]; marks?: Mark[] }
 export interface StoryboardSpec {
   output: string;
   panels: Panel[];
@@ -121,10 +134,13 @@ renderer.setSize(W, H);
 renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(S.background || "#b9c0c8");
-scene.add(new THREE.HemisphereLight(0xffffff, 0x666666, 2.2));
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-sun.position.set(12, 20, 8); sun.castShadow = true;
+const LP = ${JSON.stringify(LIGHTS)}[(S.light && S.light.preset) || "day"];
+const LF = (S.light && S.light.from) || LP.from;
+scene.background = new THREE.Color(S.background || LP.sky);
+scene.add(new THREE.HemisphereLight(LP.up, LP.ground, LP.hi));
+const sun = new THREE.DirectionalLight(LP.sun, LP.si);
+{ const n = Math.hypot(LF[0], LF[1], LF[2]) || 1; sun.position.set((LF[0] / n) * 30, (LF[1] / n) * 30, (LF[2] / n) * 30); }
+sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, far: 120 });
 scene.add(sun);
@@ -332,7 +348,34 @@ export function describeCamera(spec: BlockingSpec): string {
   return parts.join(" ");
 }
 
-export async function renderBlocking(spec: BlockingSpec): Promise<{ output: string; contact_sheet: string; duration: number; frames: number; size: string; camera_text: string }> {
+/** Where the rehearsal's light falls against the camera at the start and the end, in the words a gaffer would use. */
+export function describeLight(spec: BlockingSpec): string {
+  const preset = LIGHTS[spec.light?.preset ?? "day"] ? (spec.light?.preset ?? "day") : "day";
+  const P = LIGHTS[preset];
+  const [lx, ly, lz] = spec.light?.from ?? P.from;
+  const flat = Math.hypot(lx, lz) || 1;
+  const elevation = (Math.atan2(ly, flat) * 180) / Math.PI;
+  const keys = [...spec.camera.keys].sort((a, b) => a.t - b.t);
+  const against = (k: CameraKey) => {
+    let fx = k.look[0] - k.at[0], fz = k.look[2] - k.at[2];
+    const fl = Math.hypot(fx, fz);
+    if (fl < 1e-3) return elevation > 60 ? "from high above" : "from above";
+    fx /= fl; fz /= fl;
+    const dot = (fx * lx + fz * lz) / flat; // > 0: the light is ahead of the camera, shining back toward it
+    const side = (-fz * lx + fx * lz) / flat; // > 0: the light is on the camera's right
+    if (dot > 0.6) return "a backlight: it comes from behind the subject toward the camera, rimming the edges, the faces partly in shadow";
+    if (dot < -0.6) return "a front light from behind the camera, falling full on the subject";
+    if (dot > 0.15) return `a three-quarter backlight from frame ${side > 0 ? "right" : "left"}`;
+    if (dot < -0.15) return `a three-quarter front light from frame ${side > 0 ? "right" : "left"}`;
+    return `a side light from frame ${side > 0 ? "right" : "left"}, half of each face in shadow`;
+  };
+  const height = elevation < 12 ? "very low, with long shadows" : elevation < 30 ? "low, with long shadows" : elevation < 60 ? "high in the sky, with medium shadows" : "almost overhead, with short shadows";
+  const start = against(keys[0]), end = against(keys[keys.length - 1]);
+  const along = start === end ? `It stays ${start} for the whole shot.` : `At the start it is ${start}; by the end it is ${end}, turning gradually as the camera moves.`;
+  return `LIGHT: ${P.words}${preset === "studio" ? "" : `, the light ${height}`}. ${along}${spec.light?.notes ? ` ${spec.light.notes.trim().replace(/\.?$/, ".")}` : ""} Keep this light consistent for the whole shot.`;
+}
+
+export async function renderBlocking(spec: BlockingSpec): Promise<{ output: string; contact_sheet: string; duration: number; frames: number; size: string; camera_text: string; light_text: string }> {
   const [width, height] = SIZES[spec.aspect ?? "16:9"];
   const fps = 24;
   const frames = Math.round(spec.duration * fps);
@@ -363,7 +406,7 @@ export async function renderBlocking(spec: BlockingSpec): Promise<{ output: stri
   const contact_sheet = spec.output.replace(/\.mp4$/i, "") + "-sheet.jpg";
   const every = Math.max(1 / fps, spec.duration / 8);
   await runFfmpeg(["-y", "-i", spec.output, "-vf", `fps=1/${every.toFixed(4)},scale=${width >= height ? 480 : 270}:-2,tile=4x2`, "-frames:v", "1", contact_sheet]);
-  return { output: spec.output, contact_sheet, duration: frames / fps, frames, size: `${width}x${height}`, camera_text: describeCamera(spec) };
+  return { output: spec.output, contact_sheet, duration: frames / fps, frames, size: `${width}x${height}`, camera_text: describeCamera(spec), light_text: describeLight(spec) };
 }
 
 /* ---------- storyboard ---------- */
@@ -398,7 +441,7 @@ function storyboardPage(spec: StoryboardSpec, imageUrls: (string | undefined)[],
   const panelHtml = spec.panels
     .map((p, i) => {
       const img = imageUrls[i] ? `<img src="${imageUrls[i]}">` : `<div class="blank">${esc(p.action ?? "")}</div>`;
-      const head = single ? "" : `<div class="head"><span class="no">${i + 1}</span><span class="shot">${esc([p.shot, p.camera].filter(Boolean).join(" · ").toUpperCase())}${p.seconds ? ` <em>${p.seconds}s</em>` : ""}</span></div>`;
+      const head = single ? "" : `<div class="head"><span class="no">${i + 1}</span><span class="shot">${esc([p.shot, p.camera].filter(Boolean).join(" · ").toUpperCase())}${p.seconds ? ` <em>${p.seconds}s</em>` : ""}${p.light ? `<span class="lt">LIGHT: ${esc(p.light.toUpperCase())}</span>` : ""}</span></div>`;
       const foot = !single && p.action && imageUrls[i] ? `<div class="act">${esc(p.action)}</div>` : "";
       return `<div class="cell">${head}<div class="frame" style="width:${cellW}px;height:${cellH}px">${img}<svg width="${cellW}" height="${cellH}" viewBox="0 0 ${cellW} ${cellH}">${defs}${arrows(p, cellW, cellH)}</svg></div>${foot}</div>`;
     })
@@ -412,7 +455,7 @@ function storyboardPage(spec: StoryboardSpec, imageUrls: (string | undefined)[],
 .grid{display:grid;grid-template-columns:repeat(${cols},${cellW}px);gap:${gap}px}.cell{display:flex;flex-direction:column;gap:6px}
 .head{display:flex;align-items:center;gap:10px;font-size:${Math.max(15, cellW / 26)}px;font-weight:700;letter-spacing:.04em}
 .no{display:inline-flex;width:1.8em;height:1.8em;border:2px solid #222;border-radius:50%;align-items:center;justify-content:center}
-.shot em{font-style:normal;font-weight:400;color:#666}
+.shot em{font-style:normal;font-weight:400;color:#666}.lt{display:block;font-weight:700;font-size:.72em;color:#b06a00;letter-spacing:.05em;margin-top:2px}
 .frame{position:relative;border:${single ? 0 : 2}px solid #222;background:#fff;overflow:hidden}.frame img{width:100%;height:100%;object-fit:cover;display:block}
 .frame svg{position:absolute;inset:0}.blank{width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:12%;text-align:center;font-size:${Math.max(16, cellW / 22)}px;color:#555}
 .act{font-size:${Math.max(13, cellW / 32)}px;color:#444}.al{font:700 ${Math.max(16, cellW / 28)}px Arial,sans-serif;paint-order:stroke;stroke:#fff;stroke-width:4px}
@@ -452,9 +495,12 @@ export async function renderStoryboard(spec: StoryboardSpec): Promise<{ output: 
   }
   const n = spec.panels.length;
   const timing = spec.panels.every((p) => p.seconds) ? ` (${spec.panels.map((p, i) => `panel ${i + 1} about ${p.seconds} s`).join(", ")})` : "";
+  // The light is written out, not left to the sketches: pencil panels carry no light at all.
+  const lit = spec.panels.map((p, i) => (p.light ? (single ? `The light: ${p.light.trim()}.` : `panel ${i + 1}: ${p.light.trim()}`) : "")).filter(Boolean);
+  const lightLine = !lit.length ? "" : single ? ` ${lit[0]}` : ` The light in each shot, as written under its label - ${lit.join("; ")}.`;
   const prompt_clause = single
-    ? "The attached image is a direction frame: the red arrows and circles show where the people and objects move and what happens there, the blue arrows show how the camera moves, and the labels say what to do. Follow them exactly, starting from the picture as it is, but the arrows, circles and labels are directions only and never appear in the video."
-    : `Follow the attached storyboard sheet exactly, panel by panel in reading order (left to right, then top to bottom): ${n} shots${timing}, cutting from one panel to the next. Each panel's label gives the shot size and the camera move. Red arrows show where the people and objects move; blue arrows show how the camera moves. The figures in the panels are stand-ins for the characters and setting described in this prompt. The sheet itself - its frames, numbers, labels, arrows and notes - never appears in the video.`;
+    ? `The attached image is a direction frame: the red arrows and circles show where the people and objects move and what happens there, the blue arrows show how the camera moves, and the labels say what to do. Follow them exactly, starting from the picture as it is, but the arrows, circles and labels are directions only and never appear in the video.${lightLine}`
+    : `Follow the attached storyboard sheet exactly, panel by panel in reading order (left to right, then top to bottom): ${n} shots${timing}, cutting from one panel to the next. Each panel's label gives the shot size and the camera move. Red arrows show where the people and objects move; blue arrows show how the camera moves. The figures in the panels are stand-ins for the characters and setting described in this prompt. The sheet itself - its frames, numbers, labels, arrows and notes - never appears in the video.${lightLine}`;
   return { output: spec.output, panels: n, size, prompt_clause };
 }
 

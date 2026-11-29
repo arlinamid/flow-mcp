@@ -608,7 +608,7 @@ function buildServer(): McpServer {
     {
       title: "Answer in the Studio panel",
       description:
-        "Send an answer to the Flow Studio panel, for a request (reply_to its id) or unasked. `proposal` carries scene prompts the user can apply with one click: mode update rewrites the numbered scenes, append adds scenes, replace sets the whole list. Write prompts by the playbook: full descriptions, the camera in cinematographer's terms, the sound, one action per clip, and lines sized to the clip. Run flow_prompt_check on them first. Applying a proposal spends nothing; the user still presses Roll.",
+        "Send an answer to the Flow Studio panel, for a request (reply_to its id) or unasked. `proposal` carries scene prompts the user can apply with one click: mode update rewrites the numbered scenes, append adds scenes, replace sets the whole list. Write prompts by the playbook: full descriptions, the light (source, direction against the camera, quality, time of day), the camera in cinematographer's terms, the sound, one action per clip, and lines sized to the clip. Run flow_prompt_check on them first. Applying a proposal spends nothing; the user still presses Roll.",
       inputSchema: z.object(shapes.panel_reply),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -629,7 +629,7 @@ function buildServer(): McpServer {
     {
       title: "Check scenes before spending",
       description:
-        "Free and instant, never touches Flow: shows the EXACT prompt flow_generate would send for each scene (with the no-subtitles, one-continuous-shot, spoken-words and character-lock clauses flow-mcp adds) and advice on what will likely go wrong: a spoken line too long or too short for the clip (about 2.8 words a second after the first), no sound described (Omni then adds generic music), four or more moving people, a device named to rule it out, a clear straw, a product flipped over, a turn while tracking, references with no stated job or skipped by frames, a cut inside a one-shot clip, non-Latin on-screen text. Run it on every paid batch and fix the advice first. Same input as flow_generate's scenes.",
+        "Free and instant, never touches Flow: shows the EXACT prompt flow_generate would send for each scene (with the no-subtitles, one-continuous-shot, spoken-words and character-lock clauses flow-mcp adds) and advice on what will likely go wrong: a spoken line too long or too short for the clip (about 2.8 words a second after the first), no sound described (Omni then adds generic music), no lighting described, four or more moving people, a device named to rule it out, a clear straw, a product flipped over, a turn while tracking, references with no stated job or skipped by frames, a cut inside a one-shot clip, non-Latin on-screen text. Run it on every paid batch and fix the advice first. Same input as flow_generate's scenes.",
       inputSchema: z.object(shapes.prompt_check),
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -668,7 +668,7 @@ function buildServer(): McpServer {
       {
         title: "3D blocking rehearsal (previs)",
         description:
-          "Free, local, no Flow: render a rough 3D rehearsal of a shot as an mp4 (three.js): grey stand-ins (person mannequin, car, box, sphere, wall...) moving along keyframed paths and a keyframed camera (position, look point, lens in mm, optional hand-held wobble). Feed it to flow_generate as reference_videos [{ video, use: 'blocking' }] with a prompt that describes the real look: the model then follows the camera path, framing and timing far more closely than from words alone, and the same rehearsal can be reused for other characters, places or styles. Returns the file and an 8-frame contact sheet to check first. Metres, y up, ground at y = 0.",
+          "Free, local, no Flow: render a rough 3D rehearsal of a shot as an mp4 (three.js): grey stand-ins (person mannequin, car, box, sphere, wall...) moving along keyframed paths and a keyframed camera (position, look point, lens in mm, optional hand-held wobble). Feed it to flow_generate as reference_videos [{ video, use: 'blocking' }] with a prompt that describes the real look: the model then follows the camera path, framing and timing far more closely than from words alone, and the same rehearsal can be reused for other characters, places or styles. `light` (day, golden, dusk, night, overcast, studio, and a direction) lights the render; the result's light_text says where that light falls against the camera at the start and the end (backlight, side light from frame left...), to paste into the prompt with camera_text. Returns the file and an 8-frame contact sheet to check first. Metres, y up, ground at y = 0.",
         inputSchema: z.object(shapes.blocking),
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       },
@@ -681,7 +681,7 @@ function buildServer(): McpServer {
     {
       title: "Storyboard sheet or direction frame",
       description:
-        "Free, local, no Flow: draw a numbered storyboard sheet (panels with shot size and camera move labels, red action arrows, blue camera arrows, a legend and notes) or, with ONE panel, a direction frame (arrows and circled notes drawn on a single still: 'turns to camera', 'hair moves'). Panel pictures are your own stills (free Nano Banana images or sketches). Returns the PNG and a prompt_clause: attach the PNG as a reference image (never as first_frame) and end the prompt with the clause; a multi-panel sheet also needs cuts: true.",
+        "Free, local, no Flow: draw a numbered storyboard sheet (panels with shot size and camera move labels, red action arrows, blue camera arrows, a light line per panel, a legend and notes) or, with ONE panel, a direction frame (arrows and circled notes drawn on a single still: 'turns to camera', 'hair moves'). Panel pictures are your own stills (free Nano Banana images or sketches). Returns the PNG and a prompt_clause: attach the PNG as a reference image (never as first_frame) and end the prompt with the clause; a multi-panel sheet also needs cuts: true.",
       inputSchema: z.object(shapes.storyboard),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },

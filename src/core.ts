@@ -494,6 +494,14 @@ export const shapes = {
       ease: z.enum(["smooth", "linear"]).optional().describe("smooth (default) eases in at the start and out at the end."),
     }),
     ground: z.object({ color: z.string().optional(), grid: z.boolean().optional() }).optional(),
+    light: z
+      .object({
+        preset: z.enum(["day", "golden", "dusk", "night", "overcast", "studio"]).optional().describe("Time of day and quality of the light; the render is lit to match."),
+        from: z.tuple([z.number(), z.number(), z.number()]).optional().describe("Direction from the scene toward the light (x, y, z), e.g. [0, 3, -30] = a low sun far ahead along -z. Default per preset."),
+        notes: z.string().max(200).optional().describe("Extra light words for light_text, e.g. 'warm practical lamps along the railing'."),
+      })
+      .optional()
+      .describe("How the rehearsal is lit. flow_blocking returns light_text: where that light falls against the camera at the start and the end (backlight, side light from frame left...)."),
     background: z.string().optional().describe("Sky colour, hex."),
   },
   storyboard: {
@@ -507,6 +515,7 @@ export const shapes = {
           shot: z.string().max(40).optional().describe("Shot size / angle, e.g. 'extreme low angle', 'over the shoulder'."),
           camera: z.string().max(40).optional().describe("Camera move, e.g. 'push in', 'pan right', 'static'."),
           action: z.string().max(140).optional().describe("One line on what happens."),
+          light: z.string().max(100).optional().describe("How this shot is lit: source, direction against the camera, quality, time of day ('low warm sun from frame left'). Printed under the panel's label and written into prompt_clause, because pencil panels show no light."),
           seconds: z.number().positive().max(15).optional().describe("How long this shot runs."),
           arrows: z
             .array(z.object({ kind: z.enum(["action", "camera"]).describe("action = red (where people/objects go), camera = blue (how the camera moves)."), points: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).min(2).max(8).describe("[x, y] as fractions of the panel, 0,0 = top left; 3+ points make a curve."), label: z.string().max(40).optional() }))
@@ -1137,7 +1146,7 @@ export async function blockingHere(a: Args<"blocking">) {
   const r = await renderBlocking({ ...a, output: fileIn(a.project, a.output_name, "blocking", "mp4") });
   return {
     ...r,
-    next: `Look at contact_sheet (8 frames across the shot) before using it. Put camera_text (the camera move in cinematographer's words, computed from the keyframes) into the prompt: the video alone is not enough. Then generate with reference_videos: [{ video: "${r.output.replace(/\\/g, "/")}", use: "blocking" }] and a prompt that says what each stand-in really is, which way each person faces relative to the camera at the start and at the end ("she runs away from the camera at first; at the end the camera is ahead of her and sees her face" - the orange plate marks a mannequin's front), and the full look (setting, characters, light, weather, materials), with images of the subject, place or style as reference_images if you have them. Uploading it needs the user to have answered Flow's 'Rights to use this video' prompt once. The clip runs as long as the rehearsal.`,
+    next: `Look at contact_sheet (8 frames across the shot) before using it. Put camera_text (the camera move in cinematographer's words, computed from the keyframes) and light_text (where the light falls against the camera at the start and the end) into the prompt: the video alone is not enough, and a grey rehearsal says nothing about light. Then generate with reference_videos: [{ video: "${r.output.replace(/\\/g, "/")}", use: "blocking" }] and a prompt that says what each stand-in really is, which way each person faces relative to the camera at the start and at the end ("she runs away from the camera at first; at the end the camera is ahead of her and sees her face" - the orange plate marks a mannequin's front), and the full look (setting, characters, light, weather, materials), with images of the subject, place or style as reference_images if you have them. Uploading it needs the user to have answered Flow's 'Rights to use this video' prompt once. The clip runs as long as the rehearsal.`,
   };
 }
 

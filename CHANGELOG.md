@@ -23,6 +23,13 @@ All notable changes to this fork of flow-mcp. The original project is
   - Rolling runs the check first and names the advice in the confirmation.
   - The credit estimate follows a video reference's length.
 
+- **Lighting, everywhere a prompt is made:**
+  - **Prompt check:** flags a clip with no light words. Omni otherwise picks a flat, generic light and takes stop matching.
+  - **Storyboard panels:** take a `light` line, printed under the label and written into the prompt sentence. Pencil panels show no light.
+  - **Blocking:** takes `light` (day, golden, dusk, night, overcast, studio, plus a direction), which lights the render. It also returns `light_text`: where the light falls against the camera at the start and the end (backlight toward the camera, side light from frame left, front light...).
+  - **Panel:** a light field on each panel, a light switch for rehearsals, and both texts in "Use in Shots".
+  - **Playbook and film skill:** light every clip in words, and keep it the same across a scene.
+
 ### Changed
 - **Finishing tools in the panel.** The six tools' input schemas live in `core.ts`, so the panel's API serves them too. Also added: a `platforms` method (platform list and grade looks).
 - **No HTTP request timeout.** The panel server no longer times out long requests (deliveries and rehearsals can take minutes).

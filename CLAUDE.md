@@ -1035,3 +1035,18 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
   and kept its reference; blocking preset rendered with camera_text -> Use in Shots (video reference "blocking"); Finish
   QC on a real clip (verdict, fixes, safe-zone sheet); no sideways overflow at phone width. Not tried from the panel:
   grade, autocut, B-roll, music fit, deliver (their tools are tested on their own), and a real Roll.
+
+## Lighting in every prompt (2026-11-30, the user's point: light was missing from the storyboard and elsewhere)
+
+- promptcraft LIGHT words; adviseScene flags a video with none (with blocking it points at light_text). The old "good
+  scene" test had no light and is now (correctly) flagged; it got a light line.
+- Storyboard: Panel.light -> "LIGHT: ..." under the label (.lt, amber) and in prompt_clause ("panel 1: ...; panel 2:
+  ..." / single: "The light: ..."). The single-panel clause had to become a template literal (it printed ${lightLine}).
+- Blocking: spec.light {preset day|golden|dusk|night|overcast|studio, from [x,y,z] toward the light, notes}; LIGHTS
+  table drives sun colour/strength, hemisphere and sky in the render; describeLight() -> light_text: preset words, sun
+  height (long/short shadows), and the light against the camera at the first and last key (dot of the camera's ground
+  direction with the light's: backlight / three-quarter back / side from frame left|right / three-quarter front / front),
+  "turning gradually as the camera moves" when they differ. Runner preset = golden from [4,3,-30]: backlight at the
+  start, front light at the end (render checked: long shadows toward the camera, silhouette, then lit front).
+- Panel: Light input per storyboard panel; pb_light segmented switch rewrites spec.light.preset; light_text shown and
+  appended in Use in Shots. Presets: runner golden, orbit studio, crane dusk, carpass night.

@@ -15,7 +15,7 @@ The closer the result must stay to a reference or a plan, the more fully it is d
 - **Setting:** place, time of day, weather, materials, what stands in the background.
 - **Characters:** face, hair, build, clothes with colours, in every clip (Flow has no memory between clips).
 - **Camera, in cinematographer's terms:** shot size, lens in mm, camera height and angle, ONE move with its direction, speed and end frame. "A slow 20 cm push-in at seated eye level on a 50 mm lens, ending on a medium close-up", not "the camera moves closer".
-- **Light:** source, direction, quality ("low warm sun from frame left, soft shadows").
+- **Light:** the source, its direction against the camera (front, side from frame left or right, backlight toward the camera), its quality (hard, soft, haze) and the time of day ("low warm sun from frame left, soft long shadows"). Keep it the same across clips of one scene. Sketches and grey rehearsals carry no light: give storyboard panels a `light` line and paste `flow_blocking`'s `light_text`.
 - **What must not change**, named ("the lid stays at the top in every frame").
 
 Leave out only what the model knows by itself: physics, how a violin is held, what a kitchen contains.

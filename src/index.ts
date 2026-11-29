@@ -7,12 +7,12 @@ import { z } from "zod";
 import { LocalCore, shapes, type Core } from "./core.js";
 import { PLAYBOOK } from "./playbook.js";
 import { RemoteCore } from "./remote.js";
-import { PORT, startServer } from "./server.js";
+import { startServer, studioUrl } from "./server.js";
 
 const local = new LocalCore();
 const role = await startServer(local);
 const core: Core = role === "client" ? new RemoteCore() : local;
-const studio = role === "none" ? undefined : `http://127.0.0.1:${PORT}`;
+const studio = role === "none" ? undefined : studioUrl();
 
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 

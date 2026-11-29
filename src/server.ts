@@ -43,20 +43,56 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
 
 const inside = (file: string, dir: string) => resolve(file).startsWith(resolve(dir) + sep);
 
+// One byte range from a Range header (RFC 9110 14.1.2): "a-b", "a-" or the suffix "-n". null = unsatisfiable (416);
+// undefined = no usable single range, so the whole file is sent (a server may ignore a Range it does not support).
+export function parseRange(header: string | undefined, size: number): { start: number; end: number } | null | undefined {
+  const m = header?.trim().match(/^bytes=(\d*)-(\d*)$/);
+  if (!m || (!m[1] && !m[2])) return undefined;
+  if (!m[1]) {
+    const suffix = Number(m[2]);
+    return suffix > 0 && size > 0 ? { start: Math.max(0, size - suffix), end: size - 1 } : null;
+  }
+  const start = Number(m[1]);
+  const end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  return start < size && start <= end ? { start, end } : null;
+}
+
 function sendMedia(req: IncomingMessage, res: ServerResponse, file: string) {
   if (!(inside(file, OUTPUT_ROOT) || inside(file, UPLOAD_DIR) || inside(file, CAPTIONS_DIR)) || !existsSync(file)) return json(res, 404, { error: "Not found." });
   const { size } = statSync(file);
   const type = MIME[extname(file).toLowerCase()] ?? "application/octet-stream";
-  const range = req.headers.range?.match(/bytes=(\d*)-(\d*)/);
-  if (range) {
-    const start = range[1] ? Number(range[1]) : 0;
-    const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-    res.writeHead(206, { "content-type": type, "accept-ranges": "bytes", "content-range": `bytes ${start}-${end}/${size}`, "content-length": end - start + 1 });
-    return createReadStream(file, { start, end }).pipe(res);
-  }
-  res.writeHead(200, { "content-type": type, "accept-ranges": "bytes", "content-length": size });
-  createReadStream(file).pipe(res);
+  // A bad Range used to reach createReadStream with a negative length and kill the process, MCP server included (#48).
+  const range = parseRange(req.headers.range, size);
+  if (range === null) return void res.writeHead(416, { "content-range": `bytes */${size}` }).end();
+  const stream = range ? createReadStream(file, range) : createReadStream(file);
+  stream.on("error", () => res.destroy());
+  if (range) res.writeHead(206, { "content-type": type, "accept-ranges": "bytes", "content-range": `bytes ${range.start}-${range.end}/${size}`, "content-length": range.end - range.start + 1 });
+  else res.writeHead(200, { "content-type": type, "accept-ranges": "bytes", "content-length": size });
+  stream.pipe(res);
 }
+
+// The token outlives a restart, so a panel opened once (the cookie) or a saved link keeps working. Anything that can
+// read ~/.flow-mcp/token could already drive the API; what the token stops is other web pages and local HTTP clients.
+function loadToken(): string {
+  const saved = existsSync(TOKEN_FILE) ? readFileSync(TOKEN_FILE, "utf8").trim() : "";
+  return /^[0-9a-f]{48}$/.test(saved) ? saved : randomBytes(24).toString("hex");
+}
+
+// The link that opens the panel: the token in the address once, after which the page keeps it in a cookie.
+export function studioUrl(): string {
+  const token = existsSync(TOKEN_FILE) ? readFileSync(TOKEN_FILE, "utf8").trim() : "";
+  return `http://127.0.0.1:${PORT}/${token ? `?token=${token}` : ""}`;
+}
+
+const cookieToken = (req: IncomingMessage) => req.headers.cookie?.match(/(?:^|;\s*)flow_token=([0-9a-f]+)/)?.[1];
+
+const LOCKED_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow Studio</title><body style="font:17px/1.5 system-ui,sans-serif;max-width:34em;margin:12vh auto;padding:0 16px">
+<h1 style="font-size:24px">Flow Studio needs its link</h1>
+<p>This panel only opens from its own link, so other web pages cannot reach it. To get the link:</p>
+<ul><li>double-click <b>Flow Studio</b> in the flow-mcp folder, which opens it for you, or</li>
+<li>ask your assistant to run <code>flow_status</code>: its <code>studio</code> field is the link.</li></ul>
+<p>After that this browser remembers it, and plain <code>127.0.0.1:${PORT}</code> works again.</p></body>`;
 
 export type ServerRole = "owner" | "client" | "none";
 
@@ -64,7 +100,7 @@ export type ServerRole = "owner" | "client" | "none";
 // owns the port (that process owns the Flow tab and the queue), "none" when the port is taken by something else.
 export async function startServer(core: Core): Promise<ServerRole> {
   mkdirSync(UPLOAD_DIR, { recursive: true });
-  const token = randomBytes(24).toString("hex");
+  const token = loadToken();
   const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 
   const server = createServer(async (req, res) => {
@@ -76,7 +112,18 @@ export async function startServer(core: Core): Promise<ServerRole> {
       if (req.method === "GET" && url.pathname === "/api/health") return json(res, 200, { name: "flow-mcp" });
       if (url.pathname === "/favicon.ico") return void res.writeHead(204).end();
       if (req.method === "GET" && url.pathname === "/") {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        // The page carries the token, so it only goes to someone who already has it (#48: it was served to anyone
+        // who could reach the port).
+        if (url.searchParams.get("token") !== token && cookieToken(req) !== token) {
+          res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+          return res.end(LOCKED_PAGE);
+        }
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+          "set-cookie": `flow_token=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`,
+        });
         return res.end(readFileSync(STUDIO_HTML, "utf8").replace("__FLOW_TOKEN__", token));
       }
 
@@ -101,6 +148,7 @@ export async function startServer(core: Core): Promise<ServerRole> {
       }
       json(res, 404, { error: "Not found." });
     } catch (err) {
+      if (res.headersSent) return void res.destroy();
       const message = err instanceof z.ZodError ? err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") : err instanceof Error ? err.message : String(err);
       json(res, 400, { error: message });
     }

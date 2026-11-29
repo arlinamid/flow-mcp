@@ -26,6 +26,20 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   results, validation errors as isError. Test without Chrome: FLOW_MCP_PORT=8799 + scratch FLOW_MCP_HOME/FLOW_MCP_OUTPUT,
   call only tools that never touch Flow (flow_techniques, flow_voices, flow_wait).
 
+## Security fixes (2026-11-29, upstream issues #48 and #28)
+
+- The Studio PAGE needs the token now (it was served to anyone who reached the port): `?token=` or the `flow_token`
+  cookie (HttpOnly, SameSite=Strict, a year). Otherwise 401 with a page saying how to get the link. The token persists
+  in ~/.flow-mcp/token across restarts (loadToken), so cookies and saved links survive. `studioUrl()` is the tokenised
+  link: flow_status's `studio` field and what Flow Studio opens. The page drops `?token` from the address bar on load.
+  When testing the panel, open studioUrl(), not the bare address.
+- `parseRange` (server.ts): a bad Range (`bytes=500-100`, past the end, zero-length file) is a 416, not a crash; the
+  read stream has an error listener and the catch-all destroys a response whose headers already went out.
+- waitForDownloadedFile: ~/Downloads is a fallback only when nothing arrived in ~/.flow-mcp/downloads, and from there a
+  file is taken only if it appeared after the download began AND its bytes are jpeg/png/webp/mp4/gif/zip; it is COPIED
+  (from-downloads-*), never moved. Before, two unrelated PDFs were moved out of a user's Downloads as scene-NN.bin.
+- projectDir strips leading dots and refuses an empty name, so `project: ".."` no longer resolves outside OUTPUT_ROOT.
+
 ## Rules
 
 - Never guess selectors. Map them from the live page (`ariaSnapshot`, DOM dump) before writing driver code.
@@ -463,7 +477,7 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
 - TESTING THE PANEL without touching the real one or Flow: a script that sets FLOW_MCP_PORT=8799, FLOW_MCP_HOME and
   FLOW_MCP_OUTPUT to scratch dirs BEFORE dynamically importing dist/core.js + dist/server.js, overrides
   core.status/characters/assets (status -> getFlowState -> getBrowser LAUNCHES the Flow Chrome when CDP is down), then
-  startServer(core); open http://127.0.0.1:8799 in the Browser pane. Kill the node pid itself afterwards - pkill on
+  startServer(core); open studioUrl() (http://127.0.0.1:8799/?token=...) in the Browser pane. Kill the node pid itself afterwards - pkill on
   the background shell left it listening.
 - Caption placement: `position` is bottom|middle|top or a number 0-100 (how far down the frame the caption's middle
   sits); the panel has an exact-height slider and tap-the-preview. Bold pop scales the spoken word by 1.06 - at 1.08

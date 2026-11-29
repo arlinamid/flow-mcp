@@ -139,7 +139,7 @@ Nothing below costs a credit until step 4, and the assistant asks before spendin
 The same features, without an AI assistant in the loop:
 
 ```bash
-npm run studio     # then open http://127.0.0.1:8787
+npm run studio     # opens the panel at its own link
 ```
 
 or double-click **Flow Studio.command** (Mac) or **Flow Studio.cmd** (Windows).
@@ -179,8 +179,12 @@ says so in red if you try.
 
 Claude's own process serves the same panel while it runs. Whichever process starts first owns the
 Chrome tab and the job queue; the other talks to it over a local API, so Claude and the panel always
-agree on what is running. That API listens on 127.0.0.1 only and needs a per-run token
-(`~/.flow-mcp/token`).
+agree on what is running. That API listens on 127.0.0.1 only and needs a token
+(`~/.flow-mcp/token`, kept across restarts).
+
+The panel page itself also needs the token: open it from **Flow Studio** (which opens the right link)
+or from the `studio` link `flow_status` returns. The browser then remembers it in a cookie, and plain
+`http://127.0.0.1:8787` works from then on. Without it the page explains how to get the link.
 
 ---
 
@@ -268,3 +272,18 @@ build."* Then fully quit and reopen your assistant app so it loads the new versi
 This automates Flow's web interface. It can break whenever Google changes that interface, and
 automated use may be against Google's terms of service. Use it on your own account, at your own
 risk.
+
+What it can reach, stated plainly:
+
+- **The Flow Chrome window is remote-controllable while it is open.** It runs with
+  `--remote-debugging-port=9333` on 127.0.0.1, which is how flow-mcp drives it. Any program running
+  under your user account can use that port to control that window and the Google session signed in
+  there. Use a dedicated Google account with two-step verification, close the Flow window when you
+  are not using it, and check your Google devices list now and then.
+- **Downloads.** Chrome is told to save Flow's files into `~/.flow-mcp/downloads`. When something
+  resets that, Flow's files land in your own Downloads folder; flow-mcp then takes only a picture,
+  video or ZIP that appeared after the download began, and **copies** it, so your own files there are
+  never moved.
+- **Everything else stays on this computer:** clips go to your films folder, the panel and its API
+  listen on 127.0.0.1 only, and narration, captions and assembly run locally (Google's voices only if
+  you add a key).

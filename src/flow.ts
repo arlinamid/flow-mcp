@@ -589,32 +589,60 @@ async function useOwnDownloadDir(page: Page): Promise<void> {
 const SYSTEM_DOWNLOADS = join(homedir(), "Downloads");
 
 // Everything already sitting in either folder, so a new arrival can be told apart from what was there before.
-function downloadsNow(): Set<string> {
+export function downloadsNow(): Set<string> {
   const seen = new Set<string>();
   for (const dir of [DOWNLOAD_DIR, SYSTEM_DOWNLOADS]) if (existsSync(dir)) for (const f of readdirSync(dir)) seen.add(`${dir}/${f}`);
   return seen;
 }
 
+// What Flow ever hands back: stills, clips, GIFs and ZIPs of takes or collections. Anything else in ~/Downloads is not ours.
+const FLOW_KINDS = new Set([".jpeg", ".png", ".webp", ".mp4", ".gif", ".zip"]);
+
+// New, finished files in one folder since `before`.
+function arrivals(dir: string, before: Set<string>, since: number): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const f of readdirSync(dir)) {
+    if (before.has(`${dir}/${f}`) || f.endsWith(".crdownload") || f.startsWith(".")) continue;
+    const path = join(dir, f);
+    try {
+      const st = statSync(path);
+      if (st.isFile() && st.mtimeMs >= since) out.push(path);
+    } catch {
+      // Gone between the listing and the stat: not ours either way.
+    }
+  }
+  return out;
+}
+
 // Waits for a file to finish arriving in our download directory and returns it.
-async function waitForDownloadedFile(page: Page, before: Set<string>, timeoutMs: number): Promise<string> {
+// ~/Downloads is only a fallback, and it belongs to the user (#28): two PDFs downloaded in another browser during a run
+// were taken as results, MOVED out of ~/Downloads and saved as scene-02.bin. So from there a file is accepted only when
+// its bytes are a kind Flow sends, it appeared after the download began, and it is COPIED - the user's file stays put.
+export async function waitForDownloadedFile(page: Page, before: Set<string>, timeoutMs: number): Promise<string> {
   const deadline = Date.now() + timeoutMs;
+  const since = Date.now() - 2_000;
   let stable: { path: string; size: number } | undefined;
   while (Date.now() < deadline) {
     // Every quarter second: an image is there in well under a second, and a size that held still across two checks
     // still proves Chrome has finished writing it.
     await pause(page, 250);
-    // Both places: ours, and Chrome's own folder for when the override has been reset behind our back.
-    const candidates: string[] = [];
-    for (const dir of [DOWNLOAD_DIR, SYSTEM_DOWNLOADS]) {
-      if (!existsSync(dir)) continue;
-      for (const f of readdirSync(dir)) {
-        if (before.has(`${dir}/${f}`) || f.endsWith(".crdownload") || f.startsWith(".")) continue;
-        candidates.push(join(dir, f));
-      }
-    }
+    // Our own folder first; Chrome's folder only when nothing has arrived in ours.
+    const own = arrivals(DOWNLOAD_DIR, before, since);
+    const candidates = own.length ? own : arrivals(SYSTEM_DOWNLOADS, before, since);
     for (const path of candidates) {
       const size = statSync(path).size;
-      if (stable?.path === path && stable.size === size && size > 0) return path;
+      if (stable?.path === path && stable.size === size && size > 0) {
+        if (own.length) return path;
+        if (!FLOW_KINDS.has(extensionOf(path))) {
+          before.add(`${SYSTEM_DOWNLOADS}/${basename(path)}`);
+          continue;
+        }
+        mkdirSync(DOWNLOAD_DIR, { recursive: true });
+        const copy = join(DOWNLOAD_DIR, `from-downloads-${Date.now()}-${basename(path).replace(/[^\w.-]+/g, "_")}`);
+        copyFileSync(path, copy);
+        return copy;
+      }
       stable = { path, size };
     }
   }

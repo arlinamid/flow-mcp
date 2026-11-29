@@ -996,3 +996,10 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
 - A failed video job no longer reports the pre-attach quote as its credits ("12 credits" with nothing spent).
 - Python-written TS regexes twice ended up with a literal backspace (chr 8) instead of \b; grep src for chr(8) after
   scripted edits.
+- RERUN (the user's OK, 8 credits): blocking-02 (orange-front mannequin named "Mara") uploaded through the MCP - the user
+  answered the rights dialog in the window, the fixed waiter saw the extension-less video tile, the picker found
+  "fm-fc77cade-vref1" - plus asset:Mara, prompt = the look + "At first Mara runs away from the camera...; by the end ...
+  toward it" + camera_text. The clip followed the rehearsal at every second (overhead from behind -> crane down -> swing
+  to her right side in profile -> front three-quarter, face to camera), no cuts, 162 s. Recipe confirmed: rehearsal +
+  camera_text + facing sentence + full look. Clips: scratchpad nb/out/RunnerBlocking/scene-01 (mirrored), scene-02 (right).
+- describeCamera: a capitalised actor name is used as a name ("Mara"), others get "the" ("the runner").

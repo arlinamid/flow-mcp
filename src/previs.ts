@@ -305,7 +305,8 @@ function viewAt(spec: BlockingSpec, subject: Actor | undefined, k: CameraKey): C
 export function describeCamera(spec: BlockingSpec): string {
   const movers = spec.actors.filter((a) => a.keys.length > 1);
   const subject = movers.find((a) => a.shape === "person") ?? movers[0] ?? spec.actors.find((a) => a.shape === "person");
-  const who = subject ? `the ${subject.name}` : "the scene";
+  // A capitalised name is a person's name ("Mara"), anything else gets an article ("the runner").
+  const who = subject ? (/^[A-Z]/.test(subject.name) ? subject.name : `the ${subject.name}`) : "the scene";
   const keys = [...spec.camera.keys].sort((a, b) => a.t - b.t);
   const views = keys.map((k) => viewAt(spec, subject, k));
   const where = (v: CamView) => `${v.shot}, ${v.angle}, ${v.height.toFixed(1)} m up, ${v.side.replace(/the subject|its/g, (m) => (m === "its" ? `${who}'s` : who))}, on a ${Math.round(v.lens)} mm lens`;

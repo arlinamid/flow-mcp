@@ -9,7 +9,7 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   `src/remote.ts` RemoteCore (used when another process owns port 8787) · `src/index.ts` MCP server (buildServer, skills, installTasks) · `src/tools/<domain>.ts` tool registration (flow, cast, panel, prompting, sound, previs, studio; each `register(server, context)`, shared helpers in `tools/shared.ts`) · `src/studio.ts` standalone panel
 - `studio/index.html` Studio UI (single file, vanilla JS, mobile-first) · `src/chain.ts`, `src/assemble.ts` ffmpeg ·
   `src/techniques.ts` presets · `src/playbook.ts` guidance returned by `flow_status`
-- Test: `npm test` (test/, node:test, no Flow, no credits; CI on 3 OS x Node 20/22). Flow end to end: `node scripts/e2e.mjs <project> '<scenes json>'` (spends credits unless scenes are images)
+- Test: `npm test` (test/, node:test, no Flow, no credits; CI on 3 OS x Node 22/24). Flow end to end: `node scripts/e2e.mjs <project> '<scenes json>'` (spends credits unless scenes are images)
 
 ## MCP protocol (SDK v2, 2026-11-29)
 

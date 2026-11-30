@@ -25,7 +25,7 @@ runs, with their exact tool calls, finished clips and what was measured. What ch
 | | |
 |---|---|
 | **macOS or Windows 10/11** | Developed and tested on macOS. Windows is supported (Chrome, the Recycle Bin and the panel launcher all have Windows versions), but it hasn't been run on a real PC yet, so please report anything that breaks |
-| **Node.js 20 or newer** (22 LTS recommended) | `node --version` |
+| **Node.js 22 or newer** (Node 20 reached end of life in April 2026) | `node --version` |
 | **Google Chrome** | Any recent version |
 | **A Google account** | Free. Flow gives every account 50 credits a day; a paid Google AI plan adds more and unlocks 1080p downloads. Developed on a Pro plan |
 | **FFmpeg and ffprobe** *(for local media work)* | Used for assembly, narration, captions and finishing. The installers in `scripts/install-ffmpeg.ps1` (Windows) and `scripts/install-ffmpeg.sh` (macOS/Linux) check the build and configure the paths. |
@@ -358,7 +358,7 @@ The suite covers:
 - the previs renderers;
 - the Studio server's token, host and range handling.
 
-Nothing touches Google Flow or spends credits. Tests that need ffmpeg or Google Chrome skip themselves when those are missing. CI runs the suite on Windows, macOS and Linux with Node 20 and 22. Flow itself is exercised by hand with `node scripts/e2e.mjs`, which spends credits unless the scenes are images.
+Nothing touches Google Flow or spends credits. Tests that need ffmpeg or Google Chrome skip themselves when those are missing. CI runs the suite on Windows, macOS and Linux with Node 22 and 24. Flow itself is exercised by hand with `node scripts/e2e.mjs`, which spends credits unless the scenes are images.
 
 ## If something goes wrong
 

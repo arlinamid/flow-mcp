@@ -14,12 +14,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [20, 22]
+        # Node 20 reached end of life in April 2026; 22 is maintenance LTS, 24 active LTS.
+        node: [22, 24]
     timeout-minutes: 30
+    env:
+      # onnxruntime-node (Kokoro's runtime) downloads a CUDA build on Linux x64 during install, which 404s. The CPU build
+      # is all flow-mcp uses. .npmrc says the same for local installs.
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -38,5 +43,6 @@ jobs:
 
       - run: npm ci
       # Builds, then runs test/: prompt rules, the panel thread, the MCP surface, the MCP Tasks protocols (2026-07-28
-      # extension and 2025-11-25), previs renders and the Studio server. Nothing touches Google Flow or spends credits.
+      # extension and 2025-11-25), the Flow UI adapter, previs renders and the Studio server. Nothing touches Google
+      # Flow or spends credits.
       - run: npm test

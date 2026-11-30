@@ -15,11 +15,12 @@ All notable changes to this fork of flow-mcp. The original project is
   - the Studio server's token, host and range handling.
 
   Nothing touches Flow.
-- **CI** on Windows, macOS and Linux with Node 20 and 22 (`.github/workflows/ci.yml`).
+- **CI** on Windows, macOS and Linux with Node 22 and 24 (`.github/workflows/ci.yml`), on `actions/checkout@v5` and `actions/setup-node@v5`.
 
 ### Fixed
 - **Install instructions:** README and GETTING-STARTED cloned the original repository; they now point at this fork. The README says it is a fork and credits the original.
-- **Node requirement:** stated consistently as 20 or newer (22 LTS recommended), matching `engines` and every dependency.
+- **Node requirement:** Node 22 or newer, stated the same way in `engines` and the docs. Node 20 reached end of life in April 2026.
+- **Linux installs:** `npm install` failed on Linux x64. `onnxruntime-node`, Kokoro's runtime, tried to download a CUDA build that returns 404. A project `.npmrc` skips that download: flow-mcp only uses the CPU build. CI also sets `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`.
 - **package.json:** the description says what the server does now, and the repository, homepage and bugs fields point at the fork.
 
 ## 0.5.0 - 2026-11-30

@@ -3,7 +3,9 @@
 All notable changes to this fork of flow-mcp. The original project is
 [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork's line starts after its 0.3.0.
 
-## Unreleased
+## 0.6.0 - 2026-11-30
+
+Hardening release: a real test suite and CI on three operating systems, the Flow UI isolated behind one adapter, tool registration split by domain, and installation fixes. No tool changed its name, schema or behaviour.
 
 ### Added
 - **A real test suite.** `npm test` builds and runs `test/` with Node's own runner, no new dependencies. It covers:
@@ -16,6 +18,10 @@ All notable changes to this fork of flow-mcp. The original project is
 
   Nothing touches Flow.
 - **CI** on Windows, macOS and Linux with Node 22 and 24 (`.github/workflows/ci.yml`), on `actions/checkout@v5` and `actions/setup-node@v5`.
+
+### Changed
+- **Flow UI adapter.** Every selector the driver uses lives in `src/flow-ui.ts`: role plus accessible name, element names, CSS classes and aria attributes, each with the note on why it is matched that way. `flow.ts` finds everything through it, so a Flow UI change is fixed in one place. `npm run check:ui` attaches to the running Flow Chrome and reports which selectors resolve on the current page; it only reads and never clicks.
+- **Tool registration split by domain.** `src/index.ts` went from 853 lines to 87. The tools live in `src/tools/`: flow, cast, prompting, previs, sound, studio and panel, plus `shared.ts` for the reply, task and approval helpers. All 35 tool definitions and every resource are unchanged (checked against the tools/list output); only the listing order differs.
 
 ### Fixed
 - **Install instructions:** README and GETTING-STARTED cloned the original repository; they now point at this fork. The README says it is a fork and credits the original.

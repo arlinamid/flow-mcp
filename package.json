@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "login": "node dist/login.js",
     "studio": "node dist/studio.js",
-    "test:only": "node scripts/test.mjs"
+    "test:only": "node scripts/test.mjs",
+    "check:ui": "node scripts/flow-ui-check.mjs"
   },
   "keywords": [],
   "author": "",

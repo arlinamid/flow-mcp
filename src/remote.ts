@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { panelInbox, panelMark, panelMessages, panelPost, panelReply } from "./panel.js";
-import { captionPreviewHere, captionSetupHere, captionsHere, narrateHere, presenterHere, promptCheckHere, blockingHere, storyboardHere, qcHere, deliverHere, gradeHere, autocutHere, brollHere, musicFitHere, platformsHere, transcribeHere, voicesHere, type Core } from "./core.js";
+import { captionPreviewHere, captionSetupHere, captionsHere, narrateHere, presenterHere, promptCheckHere, blockingHere, storyboardHere, qcHere, deliverHere, gradeHere, autocutHere, brollHere, musicFitHere, clipReviewHere, platformsHere, transcribeHere, voicesHere, type Core } from "./core.js";
 import { PORT, TOKEN_FILE } from "./server.js";
 
 // Used when another flow-mcp process (Studio or a second Claude client) already owns the Flow tab and queue.
@@ -10,7 +10,16 @@ async function call(method: string, args: unknown): Promise<unknown> {
     headers: { "content-type": "application/json", "x-flow-token": readFileSync(TOKEN_FILE, "utf8").trim() },
     body: JSON.stringify(args ?? {}),
   });
-  const data = (await res.json()) as { error?: string };
+  const data = (await res.json()) as { error?: string; unknown_method?: string; owner?: { version?: string; pid?: number; started?: string } };
+  if (res.status === 404 && (data.unknown_method || data.error === "Not found.")) {
+    // The process that owns the Flow window was started from older code than this one (often the AI app's own
+    // flow-mcp, which only reloads when that app restarts). An older owner may not even send `owner`.
+    const who = data.owner ? `version ${data.owner.version}, pid ${data.owner.pid}, running since ${data.owner.started}` : "an older version";
+    throw new Error(
+      `The flow-mcp process that drives the Flow window (${who}) is older than this one and has no "${method}" yet. ` +
+        `Restart the app that started it (for example Claude Desktop, or a running Flow Studio) so it loads the new code, then try again. Nothing was done.`,
+    );
+  }
   if (!res.ok) throw new Error(data.error ?? `flow-mcp owner process answered ${res.status}`);
   return data;
 }
@@ -34,6 +43,7 @@ export class RemoteCore implements Core {
   autocut = autocutHere;
   broll = brollHere;
   music_fit = musicFitHere;
+  clip_review = clipReviewHere;
   platforms = platformsHere;
   // The thread is a file every process shares, so a client needs no round trip to the owner.
   panel_post = async (a: Parameters<Core["panel_post"]>[0]) => panelPost(a);
@@ -45,6 +55,11 @@ export class RemoteCore implements Core {
   storyboard = storyboardHere;
   narrate = narrateHere;
   new_project = (a: unknown) => call("new_project", a);
+  projects = () => call("projects", {});
+  open_project = (a: unknown) => call("open_project", a);
+  extend = (a: unknown) => call("extend", a);
+  scene = (a: unknown) => call("scene", a);
+  timeline = (a: unknown) => call("timeline", a);
   character = (a: unknown) => call("character", a);
   characters = () => call("characters", {});
   character_edit = (a: unknown) => call("character_edit", a);

@@ -9,7 +9,7 @@ import { DIST, ROOT } from "./helpers.mjs";
 const ui = await import(DIST("flow-ui.js"));
 
 // Exported functions that are not locators: page reads and label builders.
-const NOT_LOCATORS = new Set(["scrollGridToTop", "scrollGridDown", "scrollGridBy", "blurSideMenu", "readErrorMessage", "savedFrameTitle"]);
+const NOT_LOCATORS = new Set(["scrollGridToTop", "scrollGridDown", "scrollGridBy", "blurSideMenu", "readErrorMessage", "savedFrameTitle", "setExtendLength"]);
 
 test("every exported locator has an entry in CHECKS, and every check names an export", () => {
   const locators = Object.entries(ui)

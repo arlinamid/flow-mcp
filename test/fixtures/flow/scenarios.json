@@ -1,0 +1,43 @@
+{
+  "_about": "Grids for the fake Flow project page (project.html?s=<name>). Tiles are listed newest first, as Flow shows them. Kinds: image, video, upload, error, collection. `file` / `upscaled` name what the Download submenu hands back (served by the test). `repeat` + {n} / {n12} expands one entry into many.",
+  "mixed": {
+    "virtual": false,
+    "tiles": [
+      { "kind": "error", "message": "Sorry, this image failed to generate.", "retry": true, "retryTitle": "A red fox sitting in snow" },
+      { "kind": "video", "title": "Lantern at dusk", "progress": 42 },
+      { "kind": "upload", "title": "fm-1a2b3c4d-start.png", "id": "0b5c1e2a-6f3d-4c8b-9a7e-1d2c3b4a5f60" },
+      { "kind": "video", "title": "A paper lantern floats over a dark lake at dusk, slow push-in" },
+      { "kind": "video", "title": "Kite over dunes", "thumb": true, "progress": 100 },
+      { "kind": "image", "title": "Red fox in snow", "id": "6e0f2a1b-3c4d-4e5f-8a9b-0c1d2e3f4a5b", "file": "still.jpg", "upscaled": "still-2k.png" },
+      { "kind": "video", "title": "Paper boat drifting", "thumb": true, "file": "clip.mp4" },
+      { "kind": "collection", "title": "Batch-7f3a" },
+      { "kind": "video", "title": "Lighthouse takes", "thumb": true, "file": "takes.zip" },
+      { "kind": "image", "title": "Old meadow", "id": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9", "file": "still.jpg" },
+      { "kind": "video", "title": "Old fox clip", "thumb": true, "file": "clip.mp4" },
+      { "kind": "error", "message": "Sorry, this image failed to generate.", "retry": true, "retryTitle": "An old failure" },
+      { "kind": "image", "title": "Old pier", "id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d", "file": "still.jpg" },
+      { "kind": "image", "title": "Old harbour", "id": "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e", "file": "still.jpg" },
+      { "kind": "image", "title": "Old lighthouse", "id": "4c5d6e7f-8a9b-4c0d-9e2f-3a4b5c6d7e8f", "file": "still.jpg" },
+      { "kind": "image", "title": "Old dunes", "id": "5d6e7f8a-9b0c-4d1e-8f3a-4b5c6d7e8f9a", "file": "still.jpg" }
+    ]
+  },
+  "duplicate-title": {
+    "virtual": false,
+    "tiles": [
+      { "kind": "video", "title": "Woman climbing granite wall", "thumb": true, "file": "clip.mp4", "_note": "the new take: Flow reused the older clip's title" },
+      { "kind": "video", "title": "Woman climbing granite wall", "thumb": true, "file": "clip.mp4" },
+      { "kind": "image", "title": "Old pier", "id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d", "file": "still.jpg" }
+    ]
+  },
+  "long": {
+    "virtual": true,
+    "tiles": [
+      { "repeat": 32, "kind": "image", "title": "Fresh {n}", "id": "aaaaaaaa-0000-4000-8000-{n12}", "file": "still.jpg" },
+      { "kind": "error", "message": "Sorry, this image failed to generate.", "retry": true, "retryTitle": "A far failure" },
+      { "repeat": 7, "kind": "image", "title": "Later {n}", "id": "bbbbbbbb-0000-4000-8000-{n12}", "file": "still.jpg" },
+      { "kind": "image", "title": "Old meadow", "id": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9", "file": "still.jpg" },
+      { "kind": "error", "message": "Sorry, this image failed to generate.", "retry": true, "retryTitle": "An old failure" },
+      { "repeat": 8, "kind": "image", "title": "Old {n}", "id": "cccccccc-0000-4000-8000-{n12}", "file": "still.jpg" }
+    ]
+  }
+}

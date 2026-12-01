@@ -20,7 +20,8 @@ const EXPECTED = [
   "flow_download", "flow_trash", "flow_agent_images", "flow_edit", "flow_continue", "flow_character", "flow_character_edit",
   "flow_characters", "flow_panel_inbox", "flow_panel_reply", "flow_prompt_check", "flow_storyboard", "flow_blocking",
   "flow_techniques", "flow_narrate", "flow_voices", "flow_captions", "flow_transcribe", "flow_assemble", "flow_qc",
-  "flow_deliver", "flow_grade", "flow_autocut", "flow_broll", "flow_music_fit",
+  "flow_deliver", "flow_grade", "flow_autocut", "flow_broll", "flow_music_fit", "flow_new_project", "flow_presenter",
+  "flow_projects", "flow_open_project", "flow_extend", "flow_scene", "flow_clip_review", "flow_timeline",
 ];
 
 test("every expected tool is listed, with a title, a description and annotations", async () => {

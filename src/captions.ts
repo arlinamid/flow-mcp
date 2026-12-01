@@ -166,7 +166,7 @@ async function modelFor(lang: string): Promise<string> {
 const WHISPER_HINT = IS_MAC
   ? "brew install whisper-cpp"
   : IS_WIN
-    ? "download whisper-cli from github.com/ggml-org/whisper.cpp/releases and put it on your PATH (or set FLOW_MCP_WHISPER)"
+    ? "run `powershell -ExecutionPolicy Bypass -File scripts/install-whisper.ps1` in the flow-mcp folder, or download whisper-cli from github.com/ggml-org/whisper.cpp/releases and set FLOW_MCP_WHISPER to it"
     : "install whisper.cpp so whisper-cli is on your PATH";
 
 // What the panel needs to know before offering captions, and the fix for whatever is missing.
@@ -671,7 +671,7 @@ function textOn(hex: string): string {
 // case selected"). A name is a word written with a capital where no sentence starts - the speech model and the user's
 // corrections both capitalise names - and every other time that word appears, plus any names passed in. "I" is not a
 // name. Captions in capitals or as said need nothing: names are already right there.
-function namesIn(words: Word[], extra: string[] = []): string[] {
+export function namesIn(words: Word[], extra: string[] = []): string[] {
   const names = new Set(extra.map(norm).filter(Boolean));
   words.forEach((w, i) => {
     const bare = w.text.replace(/^[^\p{L}\p{N}]+/u, "");

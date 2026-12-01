@@ -13,6 +13,10 @@ export const TOKEN_FILE = join(HOME_DIR, "token");
 const UPLOAD_DIR = join(HOME_DIR, "uploads");
 const STUDIO_HTML = fileURLToPath(new URL("../studio/index.html", import.meta.url));
 const MAX_UPLOAD = 200 * 1024 * 1024;
+// Told to clients in /api/health, so one whose owner is older can say so instead of "Not found." (seen 2026-12-01: an
+// owner started before flow_projects existed answered every new tool with a bare 404).
+const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+const STARTED = new Date().toISOString();
 
 const MIME: Record<string, string> = {
   ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".gif": "image/gif",
@@ -109,7 +113,7 @@ export async function startServer(core: Core): Promise<ServerRole> {
       if (!allowedHosts.has(req.headers.host ?? "")) return json(res, 403, { error: "Bad host." });
       const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
 
-      if (req.method === "GET" && url.pathname === "/api/health") return json(res, 200, { name: "flow-mcp" });
+      if (req.method === "GET" && url.pathname === "/api/health") return json(res, 200, { name: "flow-mcp", version: VERSION, pid: process.pid, started: STARTED });
       if (url.pathname === "/favicon.ico") return void res.writeHead(204).end();
       if (req.method === "GET" && url.pathname === "/") {
         // The page carries the token, so it only goes to someone who already has it (#48: it was served to anyone
@@ -146,6 +150,8 @@ export async function startServer(core: Core): Promise<ServerRole> {
         const args = shape ? z.object(shape).parse(JSON.parse(raw)) : undefined;
         return json(res, 200, await (core[method] as (a: unknown) => Promise<unknown>)(args));
       }
+      // An /api/<method> this process does not have: the caller is newer than this owner. Say so in words.
+      if (method) return json(res, 404, { error: "Not found.", unknown_method: method, owner: { version: VERSION, pid: process.pid, started: STARTED } });
       json(res, 404, { error: "Not found." });
     } catch (err) {
       if (res.headersSent) return void res.destroy();

@@ -1,8 +1,44 @@
 {
   "name": "flow-mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "MCP 2.0 server that drives Google Flow with your own credits: shots, stills, characters, previs (storyboards, 3D blocking), narration, captions, editing and delivery, plus a Studio panel connected to Claude",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "google-flow",
+    "veo",
+    "omni",
+    "ai-video",
+    "video-generation",
+    "playwright",
+    "claude",
+    "storyboard"
+  ],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
   "main": "dist/index.js",
+  "bin": {
+    "flow-mcp": "dist/index.js",
+    "flow-mcp-login": "dist/login.js",
+    "flow-studio": "dist/studio.js"
+  },
+  "files": [
+    "dist/",
+    "!dist/**/*.map",
+    "studio/",
+    "skills/",
+    "scripts/install-ffmpeg.ps1",
+    "scripts/install-ffmpeg.sh",
+    "scripts/install-whisper.ps1",
+    "Flow Studio.cmd",
+    "Flow Studio.command",
+    "README.md",
+    "GETTING-STARTED.md",
+    "OVERVIEW.md",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
   "scripts": {
     "test": "npm run build && node scripts/test.mjs",
     "build": "tsc",
@@ -10,22 +46,19 @@
     "login": "node dist/login.js",
     "studio": "node dist/studio.js",
     "test:only": "node scripts/test.mjs",
-    "check:ui": "node scripts/flow-ui-check.mjs"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "module",
-  "bin": {
-    "flow-mcp": "dist/index.js"
+    "check:ui": "node scripts/flow-ui-check.mjs",
+    "prepublishOnly": "npm run build && node scripts/test.mjs",
+    "prepack": "npm run build"
   },
   "dependencies": {
-    "@huggingface/transformers": "^3.8.1",
-    "@modelcontextprotocol/server": "^2.4.0",
-    "kokoro-js": "^1.2.1",
+    "@modelcontextprotocol/server": "~2.4.0",
     "playwright-core": "^1.63.0",
     "three": "0.187.0",
     "zod": "^4.6.5"
+  },
+  "optionalDependencies": {
+    "kokoro-js": "^1.2.1",
+    "@huggingface/transformers": "^3.8.1"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

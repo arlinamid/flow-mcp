@@ -3,7 +3,7 @@
 // Everything shells out to the ffmpeg/ffprobe the rest of flow-mcp uses (FLOW_MCP_FFMPEG / FLOW_MCP_FFPROBE).
 
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { FFMPEG_HINT } from "../platform.js";
 
@@ -228,6 +228,50 @@ export function percentile(values: ArrayLike<number>, p: number): number {
   const sorted = Array.from(values).sort((a, b) => a - b);
   if (!sorted.length) return NaN;
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))];
+}
+
+/**
+ * Measures a finished file and, when its loudness is more than `tolerance` LU off or its true peak is over the
+ * ceiling, re-encodes the sound only (picture copied): gain toward the target into a limiter under the ceiling. One
+ * loudnorm pass, even a measured linear one, stops short when the peaks hit the ceiling: a Reels delivery came out at
+ * -15.2 LUFS with a -0.7 dBTP peak and failed its own QC (2026-12-01). The ceiling wins over the target: a peaky mix
+ * may end a little under it, never over the ceiling. Returns the final measurement.
+ */
+export async function settleLoudness(file: string, targetLufs: number, ceiling: number, o: RunOptions = {}, tolerance = 0.5): Promise<Loudness | undefined> {
+  const ok = (x: Loudness) => Math.abs(x.integrated - targetLufs) <= tolerance && x.truePeak <= ceiling;
+  let m = await measureLoudness(file, o);
+  if (!m || ok(m)) return m;
+  // Measured on that Reels film: re-encoding AAC round after round piled up inter-sample peaks, and a limiter run at
+  // 4x the sample rate came back from AAC 2.7 dB OVER its own limit. So every round renders from the SAME first encode
+  // with the total gain so far, through a plain 48 kHz sample-peak limiter that starts 1.5 dB under the ceiling and
+  // drops 0.5 dB whenever AAC still pushes the true peak over.
+  const source = file.replace(/(\.\w+)$/, ".unlevelled$1");
+  renameSync(file, source);
+  let gain = targetLufs - m.integrated;
+  let headroom = 1.5;
+  let best: { m: Loudness; gain: number; headroom: number } | undefined;
+  try {
+    for (let round = 0; round < 5; round++) {
+      const limit = Math.min(1, Math.max(0.0625, 10 ** ((ceiling - headroom) / 20)));
+      const af = `volume=${gain.toFixed(2)}dB,alimiter=limit=${limit.toFixed(3)}:level=false:attack=2:release=50`;
+      await ffmpeg(["-i", source, "-map", "0", "-c:v", "copy", "-af", af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", file], o);
+      m = await measureLoudness(file, o);
+      if (!m) break;
+      if (m.truePeak <= ceiling && (!best || Math.abs(m.integrated - targetLufs) < Math.abs(best.m.integrated - targetLufs))) best = { m, gain, headroom };
+      if (ok(m)) break;
+      if (m.truePeak > ceiling) headroom += 0.5;
+      else gain += targetLufs - m.integrated;
+    }
+    // The last round can be worse than an earlier one (or over the ceiling); end on the best round that kept to it.
+    if (best && m && (m.truePeak > ceiling || Math.abs(m.integrated - targetLufs) > Math.abs(best.m.integrated - targetLufs))) {
+      const limit = Math.min(1, Math.max(0.0625, 10 ** ((ceiling - best.headroom) / 20)));
+      await ffmpeg(["-i", source, "-map", "0", "-c:v", "copy", "-af", `volume=${best.gain.toFixed(2)}dB,alimiter=limit=${limit.toFixed(3)}:level=false:attack=2:release=50`, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", file], o);
+      m = await measureLoudness(file, o);
+    }
+  } finally {
+    rmSync(source, { force: true });
+  }
+  return m;
 }
 
 /** Two-pass loudnorm: measures, then normalises linearly to the target, which lands within a few tenths of a LU. */

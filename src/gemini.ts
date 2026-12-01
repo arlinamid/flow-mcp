@@ -1,11 +1,14 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { HOME_DIR } from "./chrome.js";
 
 const run = promisify(execFile);
 const FFMPEG = process.env.FLOW_MCP_FFMPEG ?? "ffmpeg";
+const FFPROBE = process.env.FLOW_MCP_FFPROBE ?? "ffprobe";
+// Google's endpoint; FLOW_MCP_GEMINI_BASE points elsewhere only for tests (a stand-in that answers 429).
+const API = (process.env.FLOW_MCP_GEMINI_BASE ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
 const KEY_FILE = join(HOME_DIR, "gemini-key");
 const MODEL = process.env.FLOW_MCP_GEMINI_TTS ?? "gemini-2.5-flash-preview-tts";
 
@@ -47,7 +50,7 @@ export async function saveGeminiKey(raw: string): Promise<{ saved: true; ending:
   if (!/^[A-Za-z0-9._~+/=-]{20,512}$/.test(key) || /^(YOUR|PASTE|<|\$)/i.test(key) || /_KEY|KEY_HERE|EXAMPLE/i.test(key)) {
     throw new Error("That doesn't look like a Google AI Studio key. Copy the whole key from aistudio.google.com/apikey, with no spaces.");
   }
-  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", { headers: { "x-goog-api-key": key } }).catch(() => null);
+  const res = await fetch(`${API}/models?pageSize=1`, { headers: { "x-goog-api-key": key } }).catch(() => null);
   if (!res) throw new Error("Couldn't reach Google to check the key. Check your internet connection and try again.");
   if (!res.ok) throw new Error("Google didn't accept that key. Copy it again from aistudio.google.com/apikey. Your previous key, if any, is unchanged.");
   mkdirSync(dirname(KEY_FILE), { recursive: true });
@@ -76,7 +79,7 @@ export async function speakWithGemini(text: string, voice: string, target: strin
     );
   }
   const prompt = style ? `Say ${style}: ${text}` : text;
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+  const res = await fetch(`${API}/models/${MODEL}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({
@@ -97,9 +100,9 @@ export async function speakWithGemini(text: string, voice: string, target: strin
     "-y", "-f", "s16le", "-ar", String(rate), "-ac", "1", "-i", raw,
     "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-ac", "2", target,
   ]);
-  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", target]);
+  const { stdout } = await run(FFPROBE, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", target]);
   const duration = Number(stdout.trim());
-  writeFileSync(raw, "");
-  await run("rm", ["-f", raw]).catch(() => {});
+  // rmSync, not `rm`: there is no rm on Windows, and the old call left an empty .pcm beside every take there.
+  rmSync(raw, { force: true });
   return { output: target, duration };
 }

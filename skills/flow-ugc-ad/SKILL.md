@@ -8,7 +8,7 @@ description: Make a vertical UGC-style product ad (a person talking to camera ab
 Structure that works: **talk -> product shot -> talk**, 9:16, 12-20 s. The hook (the most striking line or picture) lands in the first 1-3 s, something changes every 1.5-3 s, and the call to action takes the last 2-2.5 s. Keep words, faces and the product out of the app's covered strips (TikTok: bottom 25%, right 14%; Reels: bottom 18%; Shorts: bottom 22%).
 
 ## Prepare (free)
-1. `flow_status`. Then `flow_character` with `describe` for the presenter (drawn, not from a real photo: Flow may refuse video of a photo-based face as a "prominent person"). Give them a stock voice for consistent speech.
+1. `flow_status`, then `flow_new_project` with the ad's name so every clip and character lands in one fresh project. Then `flow_character` with `describe` for the presenter (drawn, not from a real photo: Flow may refuse video of a photo-based face as a "prominent person"). Give them a stock voice for consistent speech.
 2. Make the setting and product stills as free images (`flow_generate`, `type: "image"`). Put the product in the still exactly as it should appear (an opaque straw, the label facing camera).
 
 ## Clips (credits; flow-mcp asks for approval where the app supports it)
@@ -28,6 +28,7 @@ Structure that works: **talk -> product shot -> talk**, 9:16, 12-20 s. The hook 
 - `inserts` to lay the product shot over part of a talking clip while its sound keeps playing.
 - `crop` on a trim to punch in or lose an unwanted corner; `size: "1080x1920"` for the master.
 - `loudness: -14` (Flow takes sit near -24 LUFS, quiet on a phone), `remove_watermark: true` (look at the corner afterwards), `end_card` for "Link in bio".
+- Music under the voice: `flow_music_fit` cuts the track to the ad's length on bar lines; pass it as `music` with `duck_music`. Talking clips from different takes that differ in colour: `flow_grade` with `match_to` one of them.
 
 For a talking take with dead air or filler words, preview the proposed cuts with `flow_autocut` and `dry_run: true`. After cutting, use timings from the edited take for keyword-based product inserts with `flow_broll`. For an insert at a known second, pass `at` on the cutaway.
 

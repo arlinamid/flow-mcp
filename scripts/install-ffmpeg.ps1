@@ -22,13 +22,18 @@
 .PARAMETER Force
   Reinstall even if a recent ffmpeg is already set up.
 
+.PARAMETER Check
+  Install nothing: only show which ffmpeg flow-mcp would use, its version, and whether it has every filter flow-mcp
+  needs.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\install-ffmpeg.ps1
 #>
 [CmdletBinding()]
 param(
   [ValidateSet("auto", "winget", "zip")] [string] $Method = "auto",
-  [switch] $Force
+  [switch] $Force,
+  [switch] $Check
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +46,14 @@ function Get-FfmpegVersion($exe) {
     if ($line -match "ffmpeg version (\S+)") { return $Matches[1] }
   } catch { }
   return $null
+}
+$Needed = "loudnorm", "ebur128", "silencedetect", "blackdetect", "freezedetect", "signalstats", "removelogo", "gblur", "colorbalance", "curves", "lutyuv", "drawbox", "tile", "acrossfade", "sidechaincompress", "alimiter", "atempo", "zoompan"
+function Test-Filters($exe) {
+  $filters = (& $exe -hide_banner -filters 2>$null) -join "`n"
+  $missing = $Needed | Where-Object { $filters -notmatch "\s$_\s" }
+  if ($missing) { Write-Host "  Missing filters: $($missing -join ', ')" -ForegroundColor Yellow; return $false }
+  Write-Host "  All $($Needed.Count) filters flow-mcp uses are present." -ForegroundColor Green
+  return $true
 }
 function Get-Major($version) {
   if ($version -match "^n?(\d+)\.") { return [int]$Matches[1] }
@@ -58,6 +71,18 @@ if ($current) {
   Write-Host "  No ffmpeg on the PATH."
 }
 $configured = [Environment]::GetEnvironmentVariable("FLOW_MCP_FFMPEG", "User")
+if ($Check) {
+  # flow-mcp's own order: FLOW_MCP_FFMPEG first, else the first ffmpeg on the PATH.
+  $exe = if ($configured -and (Test-Path $configured)) { $configured } elseif ($current) { $current.Source } else { $null }
+  if (-not $exe) { Write-Host "  flow-mcp would find no ffmpeg. Run this script without -Check to install one." -ForegroundColor Yellow; exit 1 }
+  $cv = Get-FfmpegVersion $exe
+  Write-Host "  flow-mcp uses: $exe  (version $cv$(if ($configured) { ', from FLOW_MCP_FFMPEG' } else { ', from the PATH' }))"
+  $probe = Join-Path (Split-Path $exe) "ffprobe.exe"
+  if (-not (Test-Path $probe) -and -not (Get-Command ffprobe -ErrorAction SilentlyContinue)) { Write-Host "  No ffprobe next to it or on the PATH." -ForegroundColor Yellow }
+  $ok = Test-Filters $exe
+  if ((Get-Major $cv) -lt 6) { Write-Host "  This is an old build; run without -Check to install a current one." -ForegroundColor Yellow; $ok = $false }
+  if ($ok) { exit 0 } else { exit 1 }
+}
 if ($configured -and (Test-Path $configured) -and -not $Force) {
   $cv = Get-FfmpegVersion $configured
   if ((Get-Major $cv) -ge 6) {
@@ -130,14 +155,7 @@ Write-Host "  FLOW_MCP_FFPROBE = $ffprobeExe"
 Write-Step "Checking the build"
 $version = Get-FfmpegVersion $ffmpegExe
 Write-Host "  ffmpeg $version"
-$filters = (& $ffmpegExe -hide_banner -filters 2>$null) -join "`n"
-$needed = "loudnorm", "ebur128", "silencedetect", "blackdetect", "freezedetect", "signalstats", "removelogo", "gblur", "colorbalance", "curves", "lutyuv", "drawbox", "tile", "acrossfade", "sidechaincompress", "alimiter", "atempo", "zoompan"
-$missing = $needed | Where-Object { $filters -notmatch "\s$_\s" }
-if ($missing) {
-  Write-Host "  Missing filters: $($missing -join ', ')" -ForegroundColor Yellow
-} else {
-  Write-Host "  All $($needed.Count) filters flow-mcp uses are present." -ForegroundColor Green
-}
+[void](Test-Filters $ffmpegExe)
 if ((Get-Major $version) -lt 6) { Write-Host "  This is an old build; flow-mcp works best with ffmpeg 6 or newer." -ForegroundColor Yellow }
 
 Write-Host "`nDone. Restart the AI app (and Flow Studio) so they pick up FLOW_MCP_FFMPEG." -ForegroundColor Green

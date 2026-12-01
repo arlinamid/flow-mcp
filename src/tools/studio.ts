@@ -10,6 +10,7 @@ import { musicFit } from "../studio/musicfit.js";
 import { PLATFORM_IDS, PLATFORMS } from "../studio/platforms.js";
 import { qc } from "../studio/qc.js";
 import { background, type ToolContext } from "./shared.js";
+import { clipReview } from "../studio/review.js";
 
 export function register(server: McpServer, { core, track }: ToolContext): void {
   track(
@@ -46,6 +47,20 @@ export function register(server: McpServer, { core, track }: ToolContext): void 
   const studio = (ctx: ServerContext, tool: string, work: (signal?: AbortSignal, progress?: (m: string) => void) => Promise<unknown>) =>
     background(server, ctx, tool, 1500, (task) => work(task?.signal, task ? (m) => task.progress(m) : undefined));
   const platformList = PLATFORM_IDS.map((id) => `${id} (${PLATFORMS[id].label}, ${PLATFORMS[id].width}x${PLATFORMS[id].height})`).join(", ");
+
+  track(
+    server.registerTool(
+      "flow_clip_review",
+      {
+        title: "Review a clip like an editor",
+        description:
+          "Look at a finished clip before spending more on it: every 1/8 s it checks for jumps (unwanted cuts), freezes, smearing or morphing (detail falling away), black or fading tails and motion dying out, hears the words (local whisper.cpp, if installed) and measures how the camera moves. Returns a verdict - extend from the end, trim and extend, or regenerate -, continue_from (the last good moment, never inside a word) for flow_extend's `from`, the camera move there for the extension prompt, short stretches worth fixing with an edit, a contact sheet and the frame the next part would start from. Local and free. Download the clip first (flow_download).",
+        inputSchema: z.object(shapes.clip_review),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      (args, ctx) => studio(ctx, "flow_clip_review", () => clipReview(args)),
+    ),
+  );
 
   track(
     server.registerTool(

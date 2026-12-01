@@ -192,7 +192,10 @@ export async function qc(o: QcOptions): Promise<QcReport> {
     // At a join every repeated frame counts: that is the hitch. Elsewhere a slow pan or a very clean shot repeats a
     // frame now and then (whole-pixel moves), so back-to-back micro-freezes are joined and only a stretch of a quarter
     // second or more is worth a look.
-    const hitches = real.filter((f) => fromTimeline.some((j) => Math.abs(f.start - j) < 0.2 || (j > f.start && j < f.end)));
+    // flow_assemble writes joins to 3 decimals (55/24 s -> 2.292) while ffmpeg reports the freeze ending at 2.291667,
+    // so a freeze that ends exactly on a join fell just outside a strict "inside" test and passed as a mere WARN.
+    const SLACK = 0.05;
+    const hitches = real.filter((f) => fromTimeline.some((j) => Math.abs(f.start - j) < 0.2 || (j > f.start - SLACK && j < f.end + SLACK)));
     const merged: Span[] = [];
     for (const f of real.filter((x) => !hitches.includes(x)).sort((a, b) => a.start - b.start)) {
       const last = merged.at(-1);

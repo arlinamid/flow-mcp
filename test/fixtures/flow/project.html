@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fake Flow project</title>
+<link rel="stylesheet" href="fake-flow.css">
+</head>
+<body>
+<!-- A stand-in for flow.google.com/project/<uuid>: see fake-flow.js for what it copies and why. -->
+<header class="top-bar">
+  <input type="text" aria-label="Editable text" value="Driver test">
+  <flow-more-options-menu><button aria-label="More options" class="icon">more_vert</button></flow-more-options-menu>
+</header>
+<main>
+  <div class="page-container"><div class="grid-spacer"></div></div>
+</main>
+<!-- The composer floats over the bottom of the grid, as Flow's does: a press low in the grid lands on it. -->
+<flow-base-prompt-box>
+  <div class="ingredient-bar-container">
+    <button aria-label="Add ingredients to the prompt box" class="icon">add</button>
+  </div>
+  <div class="ProseMirror" contenteditable="true" aria-label="What do you want to create?"></div>
+  <div class="composer-actions">
+    <button aria-label="Settings trigger">Nano Banana 2.1 · 16:9 · x1</button>
+    <button aria-label="Start generation" class="icon">arrow_forward</button>
+  </div>
+</flow-base-prompt-box>
+<script src="fake-flow.js"></script>
+</body>
+</html>

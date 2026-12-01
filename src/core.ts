@@ -2,15 +2,15 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
-import { envMode, getFlowPage, preferredMode, restartFlowChrome, runningMode, savePreferredMode } from "./chrome.js";
+import { envMode, getFlowPage, pinnedProject, preferredMode, restartFlowChrome, runningMode, savePreferredMode } from "./chrome.js";
 import { assemble, voiceTrack } from "./assemble.js";
 import { GEMINI_VOICES, geminiKey, saveGeminiKey, speakWithGemini } from "./gemini.js";
-import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithKokoro } from "./kokoro.js";
+import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroInstalled, kokoroReady, speakWithKokoro } from "./kokoro.js";
 import { extractFirstFrame, extractFrameAt, extractLastFrame } from "./chain.js";
 import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe, type CaptionPosition } from "./captions.js";
 import { captionPlacement, platform as platformSpec, PLATFORM_IDS } from "./studio/platforms.js";
 import { presenter } from "./presenter.js";
-import { characterLook, createCharacter, createProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runGeneration } from "./flow.js";
+import { characterLook, createCharacter, createProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, listProjects, openProject, setJobProject, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration, runScene, sceneTimeline } from "./flow.js";
 import { JobQueue, type Job } from "./queue.js";
 import { BIN, COMPUTER, moveToBin } from "./platform.js";
 import { TECHNIQUES, techniqueById } from "./techniques.js";
@@ -22,8 +22,9 @@ import { grade, LOOK_IDS } from "./studio/grade.js";
 import { autocut } from "./studio/autocut.js";
 import { broll } from "./studio/broll.js";
 import { musicFit } from "./studio/musicfit.js";
+import { clipReview } from "./studio/review.js";
 import { PLATFORMS } from "./studio/platforms.js";
-import { adviseEdit, adviseScene, clipSeconds, composeEditPrompt, composePrompt, secondsFor, spokenWords } from "./promptcraft.js";
+import { adviseEdit, adviseScene, clipSeconds, adviseExtend, composeEditPrompt, composeExtendPrompt, composePrompt, secondsFor, spokenWords } from "./promptcraft.js";
 
 export const OUTPUT_ROOT = process.env.FLOW_MCP_OUTPUT ?? join(homedir(), "flow-mcp-out");
 const words = (s: string) => s.split(/[^a-z0-9]+/i).filter((w) => w.length > 3).map((w) => w.toLowerCase());
@@ -182,7 +183,10 @@ export const shapes = {
   },
   cancel: { job_id: z.string() },
   retry: { job_ids: z.array(z.string()).optional().describe("Jobs to re-queue. Default: every failed job.") },
-  assets: { kind: z.enum(["image", "video", "scene"]).optional() },
+  assets: {
+    kind: z.enum(["image", "video", "scene"]).optional(),
+    library: z.boolean().default(true).describe("Also list what is filed in the Library's collections (agent batches move their images there). false = All media only, faster."),
+  },
   download: {
     project: z.string().min(1).describe("Local folder name under the output root."),
     assets: z.array(z.string().min(1)).max(30).default([]).describe("Titles (or title prefixes) from flow_assets, in the order they should be numbered."),
@@ -439,6 +443,57 @@ export const shapes = {
       .describe(
         "The character's whole description AFTER the change, e.g. the old one with 'navy coat' swapped for 'red coat'. Scenes quote it word for word to hold the design, so a stale colour in it fights the new portrait. Without it, the change is added to the end of the old description.",
       ),
+  },
+  projects: {},
+  open_project: {
+    project: z.string().min(1).describe("The project's id, its flow.google.com/project/... address, or its exact title from flow_projects."),
+    rename_to: z.string().max(80).optional().describe("Also give it this name."),
+  },
+  extend: {
+    project: z.string().min(1).describe("Local folder for the result."),
+    asset: z.string().min(1).describe("Title (or title prefix) of the video in the Flow project to extend; see flow_assets."),
+    prompt: z
+      .string()
+      .min(1)
+      .describe("What happens next, as one continuous shot: the action, how the camera keeps moving (the same way it moves at the end of the clip), the light and the sound. flow_clip_review gives the end-of-clip motion to repeat."),
+    seconds: z.number().int().min(3).max(10).default(4).describe("Length of the new part (Flow's Extend Length, 3-10 s)."),
+    from: z
+      .number()
+      .min(0.5)
+      .optional()
+      .describe("Cut the clip to end here (seconds, on the original clip) before extending, so the new part starts from a good frame - flow_clip_review's continue_from. Default: the whole clip."),
+    start_at: z
+      .number()
+      .min(0.04)
+      .optional()
+      .describe("Also cut the head: the clip starts here (seconds) - flow_clip_review's keep_from (a smeared opening, a stray syllable). Default: from the start."),
+    max_credits: z.number().int().min(0).describe("Refuse if Flow quotes more than this for the extension (4 s on a 360p clip quoted 4)."),
+    download_quality: z.enum(["original", "upscaled"]).optional(),
+  },
+  scene: {
+    project: z.string().min(1).describe("Local folder for the stitched file."),
+    scene: z.string().min(1).optional().describe("Edit this existing scene (its title in flow_assets) instead of building a new one."),
+    clips: z
+      .array(
+        z.object({
+          asset: z.string().min(1).optional().describe("A video already in the Flow project, by title (flow_assets)."),
+          file: z.string().min(1).optional().describe("Or a video on this computer: it is uploaded first (Flow asks the user once about the rights to it)."),
+          keep: z.number().int().min(1).optional().describe("When editing a scene: its clip number n (1-based, as it is now), kept in this slot."),
+          from: z.number().min(0).optional().describe("Use the clip from this second of it (default: its start). flow_clip_review's keep_from."),
+          to: z.number().min(0.5).optional().describe("Use the clip up to this second of it (default: its end). flow_clip_review's continue_from."),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .describe("The final cut, in play order. Building: at least two clips, the first one becomes the scene. Editing: list every clip the scene should end up with - keep: n for its own clips (any order: they are moved), asset/file for new ones; its clips you leave out are removed. from/to are set on Flow's timeline, frame-accurate."),
+    title: z.string().max(80).optional().describe("Name for the scene in Flow."),
+  },
+  timeline: {
+    name: z.string().min(1).describe("Title (or title prefix) of a scene or video in the Flow project."),
+  },
+  clip_review: {
+    video: z.string().min(1).describe("A clip on this computer (flow_download it first)."),
+    listen: z.boolean().default(true).describe("Also hear the speech (local whisper.cpp, if installed) so a cut never lands inside a word."),
   },
   new_project: {
     title: z.string().max(80).optional().describe("Name for the new project, e.g. 'Desk lamp UGC ad'. Default: Flow's own date-and-time name."),
@@ -709,6 +764,12 @@ export interface Core {
   voices(): Promise<unknown>;
   narrate(a: Args<"narrate">): Promise<unknown>;
   new_project(a: Args<"new_project">): Promise<unknown>;
+  projects(): Promise<unknown>;
+  open_project(a: Args<"open_project">): Promise<unknown>;
+  extend(a: Args<"extend">): Promise<unknown>;
+  clip_review(a: Args<"clip_review">): Promise<unknown>;
+  scene(a: Args<"scene">): Promise<unknown>;
+  timeline(a: Args<"timeline">): Promise<unknown>;
   character(a: Args<"character">): Promise<unknown>;
   characters(): Promise<unknown>;
   character_edit(a: Args<"character_edit">): Promise<unknown>;
@@ -749,6 +810,7 @@ const BUSY = "A generation is running in the Flow tab. Wait for it to finish (fl
 
 export class LocalCore implements Core {
   private queue: JobQueue = new JobQueue(async (job) => {
+    setJobProject(job.project);
     const { chain_from, reference_from } = job.params;
     if (reference_from) {
       const still = this.queue.get(reference_from)?.files.find((f) => /\.(jpe?g|png|webp)$/i.test(f));
@@ -772,6 +834,8 @@ export class LocalCore implements Core {
     if (job.params.continue_from) return runContinue(job);
     if (job.params.agent_scenes) return runAgentBatch(job);
     if (job.params.edit_asset) return runEdit(job);
+    if (job.params.extend_asset) return runExtend(job);
+    if (job.params.scene_clips) return runScene(job);
     return runGeneration(job);
   });
 
@@ -920,9 +984,9 @@ export class LocalCore implements Core {
     return { jobs: jobs.map(jobView) };
   }
 
-  async assets({ kind }: Args<"assets">) {
+  async assets({ kind, library }: Args<"assets">) {
     if (this.queue.busy) throw new Error(BUSY);
-    return (await listAssets()).filter((a) => !kind || a.kind === kind).map(({ name, kind }) => ({ name, kind }));
+    return (await listAssets(library !== false)).filter((a) => !kind || a.kind === kind).map(({ name, kind, collection }) => ({ name, kind, ...(collection ? { collection } : {}) }));
   }
 
   async download({ project, assets, quality, collection }: Args<"download">) {
@@ -1074,6 +1138,63 @@ export class LocalCore implements Core {
     return { ...made, note: "The Flow window now has this empty project open; every generation goes into it. Characters belong to a project, so make them again here." };
   }
 
+  async projects() {
+    if (this.queue.busy) throw new Error(BUSY);
+    const items = await listProjects();
+    const pinned = pinnedProject();
+    return { items: items.map((p) => ({ ...p, ...(p.id === pinned ? { chosen: true } : {}) })), note: pinned ? "`chosen` is the project jobs go into." : "No project chosen yet: jobs go into whichever one the Flow window has open. flow_open_project picks one." };
+  }
+
+  async open_project({ project, rename_to }: Args<"open_project">) {
+    if (this.queue.busy) throw new Error(BUSY);
+    const opened = await openProject(project, rename_to);
+    return { ...opened, note: "Every job from now on goes into this project, even if the Flow window is moved elsewhere. Characters belong to a project." };
+  }
+
+  async extend({ project, asset, prompt, seconds, from, start_at, max_credits, download_quality }: Args<"extend">) {
+    if (start_at !== undefined && from !== undefined && from - start_at < 1) throw new Error(`start_at (${start_at}) and from (${from}) leave less than a second of the clip.`);
+    const output_dir = projectDir(project);
+    const job = this.queue.add({
+      prompt: composeExtendPrompt(prompt),
+      type: "video",
+      max_credits,
+      extend_asset: asset,
+      extend_seconds: seconds,
+      extend_from: from,
+      extend_start: start_at,
+      download_quality,
+      output_dir,
+      file_stem: this.nextStem(output_dir, "extend"),
+    });
+    const advice = adviseExtend(prompt, seconds);
+    return { output_dir, jobs: [jobView(job)], ...(advice.length ? { advice } : {}) };
+  }
+
+  clip_review(a: Args<"clip_review">) {
+    return clipReviewHere(a);
+  }
+
+  async timeline({ name }: Args<"timeline">) {
+    if (this.queue.busy) throw new Error(BUSY);
+    return sceneTimeline(name);
+  }
+
+  async scene({ project, scene, clips, title }: Args<"scene">) {
+    for (const [i, c] of clips.entries()) {
+      const given = [c.asset, c.file, c.keep].filter((v) => v !== undefined).length;
+      if (given !== 1) throw new Error(`Clip ${i + 1}: give exactly one of asset (a Flow title), file (a video on this computer) or keep (a clip of the scene being edited).`);
+      if (c.keep !== undefined && !scene) throw new Error(`Clip ${i + 1}: keep only works when editing a scene (pass scene).`);
+      if (c.file && !existsSync(c.file)) throw new Error(`Clip ${i + 1}: file not found: ${c.file}`);
+      if (c.from !== undefined && c.to !== undefined && c.to - c.from < 0.5) throw new Error(`Clip ${i + 1}: from-to keeps less than half a second.`);
+    }
+    const kept = clips.filter((c) => c.keep !== undefined).map((c) => c.keep);
+    if (new Set(kept).size !== kept.length) throw new Error("Each clip of the scene can be kept once.");
+    if (!scene && clips.length < 2) throw new Error("A new scene needs at least two clips.");
+    const output_dir = projectDir(project);
+    const job = this.queue.add({ prompt: scene ? `edit scene ${scene}` : `scene of ${clips.length} clips`, type: "video", max_credits: 0, scene_clips: clips, scene_edit: scene, scene_title: title, output_dir, file_stem: this.nextStem(output_dir, "scene") });
+    return { output_dir, jobs: [jobView(job)] };
+  }
+
   async character(a: Args<"character">) {
     if (this.queue.busy) throw new Error(BUSY);
     if (!a.image && !a.describe) throw new Error("Pass either `describe` (Flow draws the portrait) or `image`.");
@@ -1170,6 +1291,7 @@ export const gradeHere = (a: Args<"grade">) => grade(a);
 export const autocutHere = (a: Args<"autocut">) => autocut(a);
 export const brollHere = (a: Args<"broll">) => broll(a);
 export const musicFitHere = (a: Args<"music_fit">) => musicFit(a);
+export const clipReviewHere = (a: Args<"clip_review">) => clipReview(a);
 export const platformsHere = async () => ({
   platforms: Object.values(PLATFORMS).map((p) => ({ id: p.id, label: p.label, width: p.width, height: p.height, max_seconds: p.maxSeconds })),
   looks: LOOK_IDS,
@@ -1199,7 +1321,7 @@ export async function promptCheckHere({ scenes }: Args<"prompt_check">) {
 export async function voicesHere() {
   // The panel words itself from these, so a PC never reads "this Mac".
   const place = { computer: COMPUTER, bin: BIN, platform: process.platform };
-  return { kokoro: KOKORO_VOICES, kokoro_ready: kokoroReady(), kokoro_mb: KOKORO_MB, gemini: GEMINI_VOICES, gemini_ready: Boolean(geminiKey()), place };
+  return { kokoro: KOKORO_VOICES, kokoro_installed: kokoroInstalled(), kokoro_ready: kokoroReady(), kokoro_mb: KOKORO_MB, gemini: GEMINI_VOICES, gemini_ready: Boolean(geminiKey()), place };
 }
 
 export async function narrateHere({ project, text, voice, engine, speed, style }: Args<"narrate">) {

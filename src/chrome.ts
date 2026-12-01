@@ -69,11 +69,27 @@ export function preferredMode(): { mode: BrowserMode; source: "environment" | "s
   return { mode: "visible", source: "default" };
 }
 
-export function savePreferredMode(mode: BrowserMode): void {
+function saveSetting(key: string, value: unknown): void {
   mkdirSync(HOME_DIR, { recursive: true });
   const tmp = `${SETTINGS_FILE}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ ...readSettings(), browser: mode }, null, 2));
+  const next = { ...readSettings(), [key]: value };
+  if (value === undefined) delete next[key];
+  writeFileSync(tmp, JSON.stringify(next, null, 2));
   renameSync(tmp, SETTINGS_FILE);
+}
+
+export function savePreferredMode(mode: BrowserMode): void {
+  saveSetting("browser", mode);
+}
+
+/** The Flow project flow-mcp works in (set by flow_open_project / flow_new_project), or undefined = whichever is open. */
+export function pinnedProject(): string | undefined {
+  const id = readSettings().project;
+  return typeof id === "string" && /^[0-9a-f-]{36}$/.test(id) ? id : undefined;
+}
+
+export function savePinnedProject(id: string | undefined): void {
+  saveSetting("project", id);
 }
 
 /** The mode of the Flow Chrome that is running now, or null when none is. */

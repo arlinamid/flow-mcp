@@ -15,7 +15,7 @@ Claude / Codex ──stdio──> flow-mcp ──Chrome DevTools Protocol──>
 
 This is a fork of [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp). It moves the server to the MCP 2.0 generation (SDK v2, Tasks, Skills, approvals) and adds the studio, previs and panel tools; see [CHANGELOG.md](CHANGELOG.md).
 New here? [GETTING-STARTED.md](GETTING-STARTED.md) takes you from nothing to your first video, step by step, and
-[OVERVIEW.md](OVERVIEW.md) explains what it does in plain English, with no code names. [examples/](examples/) shows real
+[OVERVIEW.md](OVERVIEW.md) explains what it does in plain English, with no code names. [Examples](https://github.com/arlinamid/flow-mcp/tree/main/examples) show real
 runs, with their exact tool calls, finished clips and what was measured. What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -24,13 +24,13 @@ runs, with their exact tool calls, finished clips and what was measured. What ch
 
 | | |
 |---|---|
-| **macOS or Windows 10/11** | Developed and tested on macOS. Windows is supported (Chrome, the Recycle Bin and the panel launcher all have Windows versions), but it hasn't been run on a real PC yet, so please report anything that breaks |
+| **macOS or Windows 10/11** | Use the setup guide for your OS. A fresh Windows install was verified through the first generated image, and Windows captions were tested end to end. |
 | **Node.js 22 or newer** (Node 20 reached end of life in April 2026) | `node --version` |
 | **Google Chrome** | Any recent version |
 | **A Google account** | Free. Flow gives every account 50 credits a day; a paid Google AI plan adds more and unlocks 1080p downloads. Developed on a Pro plan |
 | **FFmpeg and ffprobe** *(for local media work)* | Used for assembly, narration, captions and finishing. The installers in `scripts/install-ffmpeg.ps1` (Windows) and `scripts/install-ffmpeg.sh` (macOS/Linux) check the build and configure the paths. |
 | **A Google AI Studio key** *(optional, free)* | Only for the Google narration voices. See below |
-| **whisper.cpp** *(optional, free)* | Only for captions: it hears the words, on your computer. Mac: `brew install whisper-cpp` · Windows: `whisper-cli.exe` from [the whisper.cpp releases](https://github.com/ggml-org/whisper.cpp/releases), on your PATH. The speech model it needs downloads by itself the first time you caption a video: 148 MB for English, 574 MB for any other language |
+| **whisper.cpp** *(optional, free)* | Runs locally for captions, transcription and speech-aware clip review. On macOS, use `brew install whisper-cpp`. On Windows, run `powershell -ExecutionPolicy Bypass -File scripts/install-whisper.ps1` from the checkout. The speech model downloads on first use. |
 
 The computer must stay awake during a run. Flow uses visible Chrome by default. After signing in,
 you can run the dedicated browser headlessly.
@@ -121,8 +121,8 @@ Codex, like most MCP apps, gives up on a tool call after 60 seconds, so any call
 settings. ChatGPT in the browser or the ChatGPT app can't use it: its connectors only reach servers on
 the internet, and this tool has to run on your own computer to drive your Chrome window.
 
-Developed and tested with Claude. Codex and Antigravity speak the same protocol, so they should work the
-same way, but neither has been tried yet, so please report how it goes. Running two of them at once is safe:
+The server has been used with Claude and Codex. Antigravity uses the same local setup. Running two
+clients at once is safe:
 the first one started drives Flow, and the others pass their requests to it.
 
 Restart the app, then ask it: *"check my Flow session"*. You should get your plan and credit balance
@@ -176,6 +176,20 @@ Free tools that make the paid clip come out as planned:
   - `motion`, `camera`, `blocking`, `likeness` or `style`: copy that from it.
 
   Flow quotes the price before spending and counts the length to the trim end. A local video used from a later second is cut out first, so only the part is priced. Uploading a new video brings up Flow's "Rights to use this video" question; you answer it in the Flow window, and flow-mcp waits for you.
+
+## Extending and cutting like an editor
+
+Look at a clip before spending more on it, then carry it on or cut it in Flow's own timeline:
+
+1. **Download and review.** `flow_download` the clip, then `flow_clip_review` it (free). It returns:
+   - a verdict: extend from the end, trim and extend, or regenerate;
+   - `keep_from`: where the good part starts (past a smeared opening, a fade-in, a stray syllable);
+   - `continue_from`: the last good moment (before a jump, a freeze, smearing that does not recover, a black tail or a dead stop), adjusted away from mid-word cuts when speech analysis is available;
+   - the camera move there, a contact sheet and the frame the next part would start from.
+2. **Extend.** `flow_extend` with `start_at` / `from` from the review cuts the clip in Flow's timeline, then extends it by 3-10 s with Flow's own Extend. Write only what happens next: one action with an end, the camera moving the same way it already moves, what is already true at the cut ("the lantern is already lit"), and the sound that carries on. Re-describing the scene gets it redrawn; "cut to" breaks the join. The advice comes with the approval. Flow quotes the price first. Measured on a 360p clip: 3 s cost 3 credits, the join was invisible, and the file is the whole take (5 s kept + 3 s new = 8.04 s). Flow keeps the result as a new version on the same tile.
+3. **Cut a scene.** `flow_scene` builds a scene in Flow's timeline from project videos or files from your computer, or edits an existing one. Describe the final cut in play order (`keep: n` for the scene's own clips, `from`/`to` for each). flow-mcp adds, removes, reorders and trims, each step checked against Flow's clock, and downloads one mp4. Free.
+
+For music, narration, inserts, captions, grading or a loudness target, cut locally with `flow_assemble` instead.
 
 ## The control panel
 
@@ -273,17 +287,25 @@ VS Code Copilot and others) find them on their own; in other apps the assistant 
 | Tool | Purpose |
 |---|---|
 | `flow_status` | Session state (signed in, project open, plan, credits left), browser mode, queue, pacing, prompt playbook |
+| `flow_projects` | List the Flow projects on the account (id, title, address) and which one flow-mcp works in |
+| `flow_open_project` | Open a project by id, address or exact title (optionally renaming it) and make it the one every job goes into; queued jobs keep the project they were queued in |
+| `flow_new_project` | Create an empty Flow project (optionally named), open it and work in it |
 | `flow_browser` | Show or switch the Flow Chrome between a visible window and headless (saved; restarts only when the queue is idle) |
 | `flow_skills` | Workflow guides for short films, UGC ads, captions, image batches, narration and delivery, for apps without MCP skills support |
 | `flow_generate` | Queue scenes: prompt, image or video, model, aspect, duration, resolution, variants, first/last frame, reference images, reference videos (`reference_videos`: edit a trimmed part, or copy its motion, camera move or blocking), `cuts`, `max_credits` cap. Returns `advice` from the prompt check |
 | `flow_wait` | Wait for jobs, or for the task id of a slow call; returns file paths and results. Answers within about 40 s, so call again until `finished` is true |
 | `flow_cancel` | Cancel a job that has not started |
 | `flow_retry` | Re-queue failed jobs with the same settings and file names (a failed tile is first retried inside Flow with its own free Retry button: `retries`, default 1) |
-| `flow_assets` | List images and videos already in the Flow project (usable as `asset:<title>`) |
+| `flow_assets` | List images, videos and scenes already in the Flow project (usable as `asset:<title>`), including what is filed in the Library's collections (`collection` says which; agent batches move their images there). `library: false` lists All media only |
 | `flow_download` | Download existing project media without regenerating. Free, including the 1080p / 2K upscale. A scene comes down as one stitched film. `collection` brings a whole Flow collection down as one ZIP of originals |
 | `flow_trash` | Move an image, video or scene in the Flow project to Flow's Trash, where it can be restored. Exact title only; refuses if two items share it; never deletes permanently |
 | `flow_agent_images` | Fast image batch: hands up to 50 scenes to Flow's own Agent mode, rendered in parallel (20 images in ~204 s), 0 credits. The finished images are gathered into a Flow collection and come down as ONE ZIP of originals, checked against the batch and downloaded again if one is missing; if that step fails, the batch stops and says where the images are, and never downloads them one by one. If Agent mode cannot be used at all, the batch stops with the reason. Each image is matched back to its scene by its stored prompt, so file numbers are right in any finish order. Scenes the agent drops are re-asked of it (up to 2 rounds), then re-run one by one. `references` attaches characters, places and objects once in the agent's composer (like its + button), and `scene_references` says which scenes use which, so a whole story stays on-model; scenes made one by one keep their references |
 | `flow_edit` | Video-to-video edit of a clip already in the project (relight, weather, remove objects). Flow shows no quote first; about 20 credits for a 4 s clip. One change per edit; flow-mcp adds "keep everything else the same". To redo only part of a clip with a price shown first, use `flow_generate` with `reference_videos` and `use: "edit"` |
+| `flow_clip_review` | Free, local: checks for jumps, freezes, smearing, fades and motion dying out, and measures the camera move. Returns a verdict (extend / trim and extend / regenerate), `keep_from`, `continue_from`, short stretches worth an edit, a contact sheet and a continuation frame. With whisper.cpp, it also checks speech and adjusts cuts around detected words. |
+| `flow_extend` | Carry a clip on with Flow's own Extend (3-10 s), from its end or from a frame you choose: `start_at` and `from` cut the clip in Flow's timeline first (from `flow_clip_review`). Flow quotes the price and `max_credits` is enforced (4 s on a 360p clip = 4 credits). The result is the whole take as one file; Flow keeps it as a new version on the same tile. Advice on the prompt comes with the approval |
+| `flow_scene` | Stitch clips into a scene in Flow's own timeline: project videos by title or files from your computer, each trimmed, in play order, then download it as one mp4. Free |
+| `flow_timeline` | Read a scene's (or a video's) timeline as data off Flow's time ruler: each clip's start, end and length, its handle positions, the selected clip, the playhead and the total. Free, read-only; use it before editing with `flow_scene` |
+| `flow_presenter` | A talking presenter clip from a script (see the UGC ad skill) |
 | `flow_continue` | Start a clip from the last frame of an existing one **with a character or your avatar still attached**. The composer allows a start frame or attached characters, never both, so this drives Flow's agent mode, which does both. No quote beforehand |
 | `flow_character` | Create a reusable character from a description (Flow draws the portrait) or an image, with a personality and a stock voice; use it as `asset:<name>` |
 | `flow_character_edit` | Restyle an existing character in place (free) and save the new portrait; name, personality and voice are kept, so every scene referencing it updates. Pass `look` with the updated description; with only a name it re-saves the current portrait |
@@ -340,8 +362,10 @@ key → Save key**. It's checked with Google before it's saved, and stored only 
   Chrome window always shows Flow in English (it adds `?hl=en` to the address). Your account's own
   language setting is never changed, and prompts can be written in any language.
 - Environment variables: `GEMINI_API_KEY`, `FLOW_MCP_PORT` (8787), `FLOW_MCP_OUTPUT`,
-  `FLOW_MCP_HOME`, `FLOW_MCP_CDP_PORT` (9333), `FLOW_MCP_CHROME`, `FLOW_MCP_PAUSE_MIN_S`,
-  `FLOW_MCP_PAUSE_MAX_S`.
+  `FLOW_MCP_HOME`, `FLOW_MCP_CDP_PORT` (9333), `FLOW_MCP_CHROME`, `FLOW_MCP_HEADLESS` (1/0, overrides the saved
+  browser mode), `FLOW_MCP_PAUSE_MIN_S`, `FLOW_MCP_PAUSE_MAX_S`, `FLOW_MCP_PATIENCE_MS` (how long a call waits before
+  answering `still_working`, default 45000), `FLOW_MCP_FFMPEG` / `FLOW_MCP_FFPROBE` (which ffmpeg to use; the install
+  scripts set them), `FLOW_MCP_WHISPER` / `FLOW_MCP_WHISPER_VAD` (whisper.cpp; `install-whisper.ps1` sets them).
 
 ## Testing
 
@@ -356,9 +380,13 @@ The suite covers:
 - the MCP surface (tools, schemas, structured results, resources, skills);
 - the **MCP Tasks** protocols: the 2026-07-28 extension, validated against ext-tasks' own schemas, and 2025-11-25, through its session client. This includes cancel, restart persistence and orphaned tasks;
 - the previs renderers;
-- the Studio server's token, host and range handling.
+- the Studio server's token, host and range handling;
+- the **Flow driver against a fake Flow page** (`test/fixtures/flow/`, a copy of Flow's tile DOM in a headless Chrome): which tile is new (uploads, busy tiles, the wrong kind, a reused title), failed tiles and Flow's Retry, downloads through the tile menu, file types by their bytes, multi-take ZIPs, and the scene timeline;
+- the **studio tools** on ffmpeg-made clips: QC (a freeze at a join, a black tail, silence), platform delivery (size, faststart, loudness and true peak), B-roll, music fitting, autocut, colour grading and clip review;
+- **captions**: lining corrected words up with the heard ones (split words, missed words, languages without spaces, names in lowercase captions) and the drawn captions landing where `position` says, checked by pixels;
+- Gemini text-to-speech against a local stand-in (a quota answer falls back to Kokoro, a refused key does not).
 
-Nothing touches Google Flow or spends credits. Tests that need ffmpeg or Google Chrome skip themselves when those are missing. CI runs the suite on Windows, macOS and Linux with Node 22 and 24. Flow itself is exercised by hand with `node scripts/e2e.mjs`, which spends credits unless the scenes are images.
+Nothing touches Google Flow or spends credits. Tests that need ffmpeg or Google Chrome skip themselves when those are missing. To include the local speech test, set `FLOW_MCP_WHISPER` to whisper.cpp and `FLOW_MCP_WHISPER_MODEL` to an existing English model. CI runs the suite on Windows, macOS and Linux with Node 22 and 24. Flow itself is exercised by hand with `node scripts/e2e.mjs`, which spends credits unless the scenes are images.
 
 ## If something goes wrong
 
@@ -368,6 +396,24 @@ Nothing touches Google Flow or spends credits. Tests that need ffmpeg or Google 
 | *"Not signed in"* or *"no project open"* | Run `npm run login`, sign in, open a Flow project, leave the window open |
 | A clip generated but no file arrived | The media is still in Flow. `flow_download` pulls it back for nothing. Never re-generate and pay twice |
 | Everything times out | The Chrome window was closed, or the machine slept. Reopen it with `npm run login` |
+| *"Flow shows its agent-first composer"* | Some accounts get a Flow layout with no generation-settings button. flow-mcp cannot drive it yet (see Known limits); nothing is spent |
+| Jobs land in the wrong Flow project | Pick the project with `flow_projects` and `flow_open_project`; queued jobs keep the project they were queued in |
+| Captions: *"Captions need whisper.cpp"* | Mac: `brew install whisper-cpp`. Windows: `powershell -ExecutionPolicy Bypass -File scripts/install-whisper.ps1` |
+| *"The flow-mcp process that drives the Flow window ... is older than this one"* | Another flow-mcp (usually the one your AI app started) owns the Flow window and was started before an update. Fully quit and reopen that app (or stop a running Flow Studio) so it loads the new code |
+| Which ffmpeg is used, and is it new enough? | Windows: `powershell -ExecutionPolicy Bypass -File scripts/install-ffmpeg.ps1 -Check` (installs nothing; lists missing filters) |
+
+### Known limits
+
+- **Agent-first Flow layout.** Some accounts get a composer with no generation-settings button (upstream issues #24 and #18). `flow_status` says so, and generations refuse without spending. `flow_agent_images` may still work.
+- **Nested Library collections.** `flow_assets` and `flow_download` look inside the collections listed in the left menu. Collections inside collections have not been seen on a test account yet.
+- **Flow's UI changes.** Every selector is in `src/flow-ui.ts`, and `npm run check:ui` reports what still resolves on the live page.
+
+### Experimental
+
+These work in code and in tests, but have not yet been seen working end to end in real use:
+- **Google AI Studio narration (`engine: "gemini"`)** with a real key. The fallback to Kokoro on a used-up daily limit is tested against a stand-in.
+- **A generation that Flow itself fails during an unattended run.** Failed tiles and Flow's Retry are covered by the fake-Flow tests and were seen by hand, never live inside a long automated batch.
+- **macOS and Linux first runs.** The test suite runs on both in CI, and earlier versions were built on a Mac, but the current release has only been run end to end on Windows.
 
 ---
 

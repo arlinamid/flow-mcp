@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { pinnedProject } from "./chrome.js";
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
@@ -29,6 +30,15 @@ export interface SceneParams {
   chain_from?: string;
   reference_from?: string;
   edit_asset?: string;
+  // flow_extend: the video to extend (title prefix), the new part's length, and where to cut the clip first.
+  extend_asset?: string;
+  extend_seconds?: number;
+  extend_from?: number;
+  extend_start?: number;
+  // flow_scene: clips to stitch in Flow's own scene timeline (titles or local files, each trimmed), and its name.
+  scene_clips?: { asset?: string; file?: string; keep?: number; from?: number; to?: number }[];
+  scene_title?: string;
+  scene_edit?: string;
   agent_scenes?: string[];
   // The scene number each agent scene is saved as. A retry of scenes 7 and 12 keeps scene-07 and scene-12; without it
   // the numbers run on from file_stem.
@@ -60,6 +70,8 @@ export interface Job {
   error?: string;
   // Scene numbers a batch still could not make after all its own retries; flow_retry redoes just these.
   failed_scenes?: number[];
+  // The Flow project chosen when the job was queued (flow_open_project / flow_new_project); undefined = the open one.
+  project?: string;
   createdAt: string;
   finishedAt?: string;
 }
@@ -86,6 +98,7 @@ export class JobQueue {
       params,
       files: [],
       attempts: 0,
+      project: pinnedProject(),
       createdAt: new Date().toISOString(),
     };
     this.jobs.set(job.id, job);

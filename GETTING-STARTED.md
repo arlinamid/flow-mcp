@@ -96,9 +96,15 @@ winget install Git.Git
 winget install Google.Chrome
 ```
 
-Then close and reopen PowerShell. Captions on Windows also need `whisper-cli.exe` from the
-[whisper.cpp releases](https://github.com/ggml-org/whisper.cpp/releases), somewhere on your PATH. Skip it if
-you don't want captions.
+Then close and reopen PowerShell. Captions on Windows also need whisper.cpp. Once Flow MCP is installed (B2), run
+this in its folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-whisper.ps1
+```
+
+It fetches the official Windows build from the [whisper.cpp releases](https://github.com/ggml-org/whisper.cpp/releases)
+and tells Flow MCP where it is. Skip it if you don't want captions.
 
 ### B2. Get Flow MCP
 

@@ -3,6 +3,38 @@
 All notable changes to this fork of flow-mcp. The original project is
 [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork's line starts after its 0.3.0.
 
+## 0.7.0 - 2026-12-01
+
+Editing like an editor, choosing the Flow project, packaging for npm, and a readiness pass: tests for the Flow driver, the studio tools and captions, and Windows run end to end.
+
+### Added
+- **`flow_clip_review`** (free, local): checks for jumps, freezes, smearing, fades and motion dying out, and measures the camera move. It returns a verdict (extend / trim and extend / regenerate), `keep_from`, `continue_from`, short stretches worth an edit, a contact sheet and a continuation frame. With whisper.cpp, it also checks speech and adjusts cuts around detected words. Each detector has a synthetic positive control in `test/review.test.mjs`.
+- **`flow_extend`**: Flow's own Extend (3-10 s) from the clip's end or from a chosen frame. `start_at` and `from` cut the clip in Flow's timeline first, checked against Flow's clock. Flow's quote is read and `max_credits` is enforced. The result is downloaded from the clip's own tile, where Flow stacks it as a new version. Verified with a paid run (3 credits): an invisible join, and one 8.04 s file (5 s kept + 3 s new).
+- **`flow_scene`**: builds a scene in Flow's timeline from project videos or local files, or edits an existing one. You give the final cut in play order (`keep: n` for the scene's own clips, `from`/`to` per clip). It adds, removes (clip menu > Delete), reorders (drag) and trims (handles, frame-accurate), then downloads one mp4. Free.
+- **`flow_timeline`**: reads the clips, trim handles, selection, playhead and total duration from a video or scene timeline in Flow. Free.
+- **Extend prompt rules** (`adviseExtend`, shown in the approval prompt): write only what happens next, keep the camera moving the same way, give one action with an end, say what is already true and name the sound that carries on. Never "cut to".
+- **`flow_projects` / `flow_open_project`**: list the account's projects, then open one by id, address or title (optionally renaming it) and make it the project jobs go into. Each queued job keeps the project it was queued in. `flow_status` shows the open and the chosen project. `flow_new_project` chooses the new project too.
+- **Library collections**: `flow_assets` also lists what is filed in collections (`collection` field; agent batches move their images there), and `flow_download` finds and downloads items inside them.
+- `flow_status` flags Flow's agent-first composer (`composer_layout`), with a hint, before any job.
+- `scripts/install-whisper.ps1` installs whisper.cpp on Windows and sets `FLOW_MCP_WHISPER` (and `FLOW_MCP_WHISPER_VAD`). It takes the newest build release that carries `whisper-bin-x64.zip` (the tagged v1.9.x releases carry no files), checks its SHA-256, and runs on Windows PowerShell 5.1.
+- `install-ffmpeg.ps1 -Check` / `install-ffmpeg.sh --check`: install nothing, only report which ffmpeg flow-mcp would use and whether it has every filter it needs.
+- **Tests** (from 51 to over 100, still no Flow and no credits): the Flow driver against a fake Flow page in headless Chrome (`test/fixtures/flow/`: new-tile detection, failed tiles and Retry, tile-menu downloads, file types by their bytes, multi-take ZIPs, the scene timeline); the studio tools on ffmpeg-made clips (QC, delivery, B-roll, music fit, autocut); captions (word alignment, names in lowercase, caption placement by pixels, whisper.cpp when present); Gemini text-to-speech against a local stand-in.
+- `/api/health` reports the owner's version, pid and start time; `FLOW_MCP_GEMINI_BASE` points Gemini TTS at a stand-in for tests.
+- `SECURITY.md`; README sections "Extending and cutting like an editor" and "Known limits"; new troubleshooting rows.
+
+### Changed
+- **Packaging.** A `files` whitelist keeps the built package to about 320 kB. Added a `prepack` build, `prepublishOnly` build and tests, and the `flow-mcp-login` and `flow-studio` commands. The SDK is pinned to `~2.4.0` because MCP Tasks wraps its internals.
+- A client whose owner process (the flow-mcp that drives the Flow window) is older now says so in words, with the owner's version, and that the app that started it must be restarted; it used to answer a new tool with a bare "Not found.".
+- **Kokoro is optional** (`optionalDependencies`). A failed onnxruntime install, or `npm install --omit=optional`, no longer stops flow-mcp; `flow_voices` reports `kokoro_installed`, and the panel and `flow_narrate` say how to add it.
+
+### Fixed
+- **`flow_deliver` failed its own QC on loudness**: one loudnorm pass stopped short when the peaks hit the ceiling (a Reels export at -15.2 LUFS with a -0.7 dBTP peak). Each export is now measured after encoding and its sound re-levelled against a limiter, from the same first encode each round, until it is within 0.5 LU of the target with the true peak under -1 dBTP (measured: -14.3 LUFS / -1.7 dBTP on a peaky music film and a speech clip).
+- **A new video that reused an older clip's title was never found**: id-less videos are known by title, and Flow reuses titles, so the job would wait out its 12 minutes on a finished, paid clip. New tiles are now found by counting copies of a title (`newTileFlags`), also when counting failed tiles.
+- **QC missed a freeze ending exactly at an assembled join** (joins are written to 3 decimals, ffmpeg reports the freeze to 6): joins now get 0.05 s of slack.
+- Multi-take ZIP downloads left an empty `flow-takes-*` folder in the temp dir each time.
+- Gemini narration on Windows: ffprobe was hard-coded (ignoring `FLOW_MCP_FFPROBE`) and the raw `.pcm` was deleted with `rm`, which Windows does not have.
+- `install-ffmpeg.sh` reported filters as missing under `pipefail` (`echo | grep -q`); `install-whisper.ps1` could not find a Windows build and stopped on whisper-cli's stderr.
+
 ## 0.6.0 - 2026-11-30
 
 Hardening release: a real test suite and CI on three operating systems, the Flow UI isolated behind one adapter, tool registration split by domain, and installation fixes. No tool changed its name, schema or behaviour.

@@ -46,13 +46,14 @@ logins and tabs stay untouched.
   Codex, like most assistants, stops waiting on any single step after a minute, and some steps here take
   longer (making a character, a high-quality download, waiting on a video). So a slow step answers within
   about 45 seconds with a ticket number, carries on in the background, and the assistant collects the
-  result with that ticket. It hasn't been tried with Codex yet.
+  result with that ticket.
 - **Other apps that support MCP**, like Cursor and VS Code, use the same setup.
 - **Not ChatGPT in the browser or the ChatGPT app.** Those can only reach tools on the internet, and this
   one has to run on your own computer, because it drives the Chrome window there.
 - **No assistant at all**: the control panel does everything on its own.
 
-Mac is the tested platform. Windows support is new and hasn't been tried on a real PC yet.
+Flow MCP runs on macOS and Windows. A fresh Windows installation was tested through the first generated
+image. Captions and local narration were also tested on Windows.
 
 ---
 

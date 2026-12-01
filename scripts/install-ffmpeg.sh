@@ -6,7 +6,9 @@
 #          release build (checked against its published MD5), unpacked to ~/.local/opt/ffmpeg with links in
 #          ~/.local/bin.
 # Nothing needs root except the distribution package step, which uses sudo.
-# Usage: bash scripts/install-ffmpeg.sh [--static]   (--static skips the distribution package on Linux)
+# Usage: bash scripts/install-ffmpeg.sh [--static | --check]
+#   --static skips the distribution package on Linux; --check installs nothing and only reports which ffmpeg
+#   flow-mcp would use (FLOW_MCP_FFMPEG, else the PATH) and whether it has every filter flow-mcp needs.
 set -euo pipefail
 
 say() { printf '\n\033[36m==> %s\033[0m\n' "$*"; }
@@ -14,13 +16,39 @@ version_of() { "$1" -hide_banner -version 2>/dev/null | head -1 | sed -n 's/^ffm
 major_of() { case "$1" in n[0-9]*|[0-9]*.*) echo "$1" | sed 's/^n//; s/\..*//' ;; [0-9][0-9][0-9][0-9]-*) echo 99 ;; *) echo 0 ;; esac; }
 
 FORCE_STATIC=0
+CHECK=0
 [ "${1:-}" = "--static" ] && FORCE_STATIC=1
+[ "${1:-}" = "--check" ] && CHECK=1
+FILTERS="loudnorm ebur128 silencedetect blackdetect freezedetect signalstats removelogo gblur colorbalance curves lutyuv drawbox tile acrossfade sidechaincompress alimiter atempo zoompan"
+missing_filters() {
+  local filters missing=""
+  filters="$("$1" -hide_banner -filters 2>/dev/null)"
+  # A here-string, not `echo | grep -q`: under pipefail grep -q quits at the first match, echo dies of SIGPIPE, and
+  # the filter was reported missing (alimiter and atempo on Ubuntu's ffmpeg 6.1, 2026-12-01).
+  for f in $FILTERS; do grep -qE "[[:space:]]$f[[:space:]]" <<<"$filters" || missing="$missing $f"; done
+  echo "$missing"
+}
 
 say "Current ffmpeg"
 if command -v ffmpeg >/dev/null 2>&1; then
   echo "  $(command -v ffmpeg) (version $(version_of ffmpeg))"
 else
   echo "  No ffmpeg on the PATH."
+fi
+
+if [ "$CHECK" = 1 ]; then
+  FFMPEG="${FLOW_MCP_FFMPEG:-$(command -v ffmpeg || true)}"
+  [ -n "$FFMPEG" ] || { echo "  flow-mcp would find no ffmpeg. Run this script without --check to install one."; exit 1; }
+  ver="$(version_of "$FFMPEG")"
+  if [ -n "${FLOW_MCP_FFMPEG:-}" ]; then from="FLOW_MCP_FFMPEG"; else from="the PATH"; fi
+  echo "  flow-mcp uses: $FFMPEG (version $ver, from $from)"
+  command -v "${FLOW_MCP_FFPROBE:-ffprobe}" >/dev/null 2>&1 || echo "  No ffprobe found."
+  missing="$(missing_filters "$FFMPEG")"
+  ok=1
+  if [ -n "$missing" ]; then echo "  Missing filters:$missing"; ok=0; else echo "  All filters flow-mcp uses are present."; fi
+  [ "$(major_of "$ver")" -ge 6 ] || { echo "  This is an old build; run without --check to install a current one."; ok=0; }
+  if [ "$ok" = 1 ]; then exit 0; fi
+  exit 1
 fi
 
 OS="$(uname -s)"
@@ -68,11 +96,7 @@ fi
 say "Checking the build"
 ver="$(version_of "$FFMPEG")"
 echo "  $FFMPEG: ffmpeg $ver"
-filters="$("$FFMPEG" -hide_banner -filters 2>/dev/null)"
-missing=""
-for f in loudnorm ebur128 silencedetect blackdetect freezedetect signalstats removelogo gblur colorbalance curves lutyuv drawbox tile acrossfade sidechaincompress alimiter atempo zoompan; do
-  echo "$filters" | grep -qE "[[:space:]]$f[[:space:]]" || missing="$missing $f"
-done
+missing="$(missing_filters "$FFMPEG")"
 if [ -n "$missing" ]; then echo "  Missing filters:$missing"; else echo "  All filters flow-mcp uses are present."; fi
 [ "$(major_of "$ver")" -ge 6 ] || echo "  This is an old build; flow-mcp works best with ffmpeg 6 or newer."
 echo

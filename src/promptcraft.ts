@@ -254,3 +254,44 @@ export function adviseEdit(change: string): string[] {
   }
   return out;
 }
+
+// flow_extend: the new part carries on the clip, so it must not cut, restyle or re-stage. Same no-text rule as every
+// video prompt (Omni burned garbled captions into a talking clip once).
+export function composeExtendPrompt(next: string): string {
+  const n = next.trim().replace(/\.?$/, ".");
+  return (
+    `${n} This continues the clip directly from its last frame: same people, faces, clothes, setting, light, colour and ` +
+    `style, the camera keeps moving the way it already moves, ONE CONTINUOUS SHOT with no cut. ` +
+    `NO TEXT ON SCREEN: never add subtitles, captions, titles or words anywhere in the picture.`
+  );
+}
+
+// Free check of a flow_extend prompt. The rules come from what went wrong on continuations (CLAUDE.md): a prompt that
+// re-describes the scene gets the scene redrawn; a camera that changes direction at the join reads as a skip
+// (Three Tiers, five takes); state that is already true has to be written down (the lantern glowed a panel early);
+// a continuous activity with no end loops aimlessly; an extension asked to "cut to" something stops being one shot.
+const CAMERA_WORDS = /\b(camera|dolly|track(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|crane[sd]?|push(?:es)? in|pull(?:s)? (?:back|out)|zoom|orbit|arc(?:s)?|handheld|hand-held|static|locked[- ]off|follows?|leads?|drifts?|steadicam|gimbal)\b/i;
+const CUT_WORDS = /\b(cut to|cuts to|new shot|next shot|another angle|close-?up of|scene changes?|meanwhile|later,|then we see|smash cut|jump cut)\b/i;
+const SETTING_WORDS = /\b(a (?:wide|narrow|stone|wooden|busy|quiet|small|large) [a-z]+ (?:street|room|promenade|beach|kitchen|forest|city|road)|in a [a-z]+ (?:room|kitchen|studio|street|park)|photoreal|cinematic|shot on|35 ?mm film|lens)\b/i;
+const ACTION_END = /\b(until|then|and stops|comes to a stop|finally|ends? (?:on|with)|lands?|sits? down|stands? up|turns? to (?:the )?camera|reaches|picks up|puts down|opens|closes|smiles|looks up|walks? (?:out|away|off))\b/i;
+
+export function adviseExtend(next: string, seconds: number, review?: { camera_at_continue?: string; words?: unknown }): string[] {
+  const out: string[] = [];
+  const p = next.trim();
+  const n = p.split(/\s+/).filter(Boolean).length;
+  if (n > 70 || SETTING_WORDS.test(p))
+    out.push("Write only what happens NEXT. Re-describing the setting, the look or the people asks the model to draw the scene again, and the new part drifts from the clip: the clip itself carries all of that.");
+  if (CUT_WORDS.test(p)) out.push("An extension is the same shot carrying on. \"Cut to\", a new angle or \"later\" breaks the join: generate a new clip for a new shot (flow_generate, first_frame = this clip).");
+  if (!CAMERA_WORDS.test(p))
+    out.push(`Say how the camera keeps moving, the SAME way it moves at the cut${review?.camera_at_continue && !/still|mostly people/.test(review.camera_at_continue) ? ` (flow_clip_review: "${review.camera_at_continue}")` : ""}, e.g. "the camera keeps tracking backwards at her pace". A camera that changes direction at the join reads as a skip.`);
+  if (!ACTION_END.test(p)) out.push("Give the new part ONE action with an end (\"slows to a walk and stops at the railing\"), not an open activity (\"keeps running\"): with nothing to finish, the model loops or fidgets.");
+  if (!SOUND.test(p)) out.push("Name the sound that carries on (footsteps, room tone, the same music) - otherwise Omni may bring in different sound at the join.");
+  const words = spokenWords(p);
+  const fit = wordsFit(seconds);
+  if (words > fit) out.push(`${words} spoken words in ${seconds} s: about ${fit} fit. Shorten the line or extend by ${secondsFor(words)} s.`);
+  if (words && !/\b(has just said|just said|already said|after (?:saying|she says|he says))\b/i.test(p))
+    out.push("If someone was speaking at the cut, say what they have just said and that the new line follows it, so the line is not started over or repeated.");
+  if (!/\b(already|still|by now|is (?:lit|open|closed|on|off|empty|full))\b/i.test(p))
+    out.push("State what is already true at the cut frame (\"the lantern is already lit\", \"her jacket is still zipped\") so nothing resets in the new part.");
+  return out;
+}

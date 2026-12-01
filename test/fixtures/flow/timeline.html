@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fake Flow scene</title>
+<link rel="stylesheet" href="fake-flow.css">
+</head>
+<body>
+<!-- A stand-in for a Flow scene view (/project/<id>/scene/<uuid>), mapped 2026-11-30: the player's clocks in
+     flow-playback-control (mm:ss:ff, 24 fps), and flow-scene-timeline with second marks (span.time-label "00", "01"...),
+     one .cdk-drag.clip per clip (each with its own left/right trim handle) and a playhead line, inside the scrolling
+     div.timeline-area. Geometry: 101 px a second (fully zoomed in), the first clip's left edge 120 px into the track;
+     clip 1 is 3.79 s, clip 2 (selected) 4.25 s, the playhead at 5.5 s. -->
+<flow-playback-control>
+  <span>Current time: 00:05:12</span> / <span>Total duration: 00:08:01</span>
+</flow-playback-control>
+<flow-scene-timeline>
+  <div class="timeline-area"><div class="track"></div></div>
+</flow-scene-timeline>
+<script>
+  const PPS = 101, X0 = 120, CLIPS = [{ length: 3.79 }, { length: 4.25, selected: true }], PLAYHEAD = 5.5;
+  const track = document.querySelector(".track");
+  for (let t = 0; t <= 20; t++) {
+    const label = document.createElement("span");
+    label.className = "time-label";
+    label.textContent = String(t).padStart(2, "0");
+    label.style.left = `${X0 + t * PPS}px`;
+    track.append(label);
+  }
+  let start = 0;
+  for (const c of CLIPS) {
+    const clip = document.createElement("div");
+    clip.className = `cdk-drag clip${c.selected ? " selected" : ""}`;
+    clip.style.left = `${X0 + start * PPS}px`;
+    clip.style.width = `${c.length * PPS}px`;
+    clip.innerHTML = '<flow-thumbnail-strip></flow-thumbnail-strip><div class="left-trim-handle"></div><div class="right-trim-handle"></div>';
+    track.append(clip);
+    start += c.length;
+  }
+  const playhead = document.createElement("div");
+  playhead.className = "playhead";
+  playhead.style.left = `${X0 + PLAYHEAD * PPS - 1}px`;
+  track.append(playhead);
+  window.__flowReady = true;
+</script>
+</body>
+</html>

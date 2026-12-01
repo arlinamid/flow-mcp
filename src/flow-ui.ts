@@ -55,6 +55,29 @@ export const SEL = {
   selected: ".selected",
   // Any menu item, for reading what a menu offered.
   menuItem: '[role="menuitem"]',
+  // Home page (mapped 2026-11-30): one <flow-project-card> per project; its link holds /project/<uuid>, the title is
+  // a span beside "Edit project title" / "Delete project".
+  projectCard: "flow-project-card",
+  projectLink: "a.project-thumbnail-container",
+  projectTitleText: ".project-title-text",
+  // Edit view (mapped 2026-11-30): the player's controls read "Current time: mm:ss:ff" / "Total duration: mm:ss:ff"
+  // (24 fps); the scene timeline holds each clip with a left and right trim handle (dragging the right one cuts the
+  // clip's end; the clock follows) and its second marks as span.time-label "00", "01"...
+  playback: "flow-playback-control",
+  timeline: "flow-scene-timeline",
+  trimLeft: "flow-scene-timeline div.left-trim-handle",
+  trimRight: "flow-scene-timeline div.right-trim-handle",
+  timeLabel: "flow-scene-timeline span.time-label",
+  // One per clip on a scene's timeline (its thumbnails); clicking one selects it and puts the + after it.
+  sceneClip: "flow-scene-timeline flow-thumbnail-strip",
+  // The clip itself: a CDK drag item (drag to reorder), right-click for its menu. Classes: clip, is-first/is-last, selected.
+  sceneClipBox: "flow-scene-timeline .cdk-drag.clip",
+  // Inside one clip: its own handles; and the timeline's playhead line.
+  clipLeftHandle: ".left-trim-handle",
+  clipRightHandle: ".right-trim-handle",
+  playhead: "flow-scene-timeline .playhead",
+  // The timeline's scroller (scrollLeft moves it).
+  timelineArea: "flow-scene-timeline div.timeline-area",
 } as const;
 
 // Attributes read off Flow's elements.
@@ -366,6 +389,84 @@ export const saveFrame = (page: Page) => page.getByRole("button", { name: "Save 
 // Scene view /project/<id>/scene/<uuid>: "Exporting your scene..." then ONE stitched mp4. Press nothing meanwhile.
 export const downloadScene = (page: Page) => page.getByRole("button", { name: "Download scene", exact: true });
 
+// Extend (mapped 2026-11-30 in the edit view): the timeline's `Add clip` opens a menu "Add clip" / "Extend". Extend puts
+// an "Extend" block after the clip, turns the prompt box into "What happens next?", adds an `Exit extend mode` chip,
+// and the Settings trigger (reading e.g. "4s") opens a popover with slider "Extend Length" (3-10 s) and the live
+// credit quote (4 s on a 360p clip = 4 credits).
+export const addClip = (page: Page) => page.getByRole("button", { name: "Add clip", exact: true });
+export const extendItem = (page: Page) => page.getByRole("menuitem", { name: "Extend", exact: true });
+export const extendPrompt = (page: Page) => page.getByRole("textbox", { name: "What happens next?" });
+export const exitExtend = (page: Page) => page.getByRole("button", { name: "Exit extend mode" });
+export const extendLength = (page: Page) => page.getByRole("slider", { name: "Extend Length" });
+// The popover's text, "Extend Length 4 Sec".
+export const EXTEND_SECONDS = /Extend Length\s*(\d+)\s*Sec/i;
+
+// The visible Extend panel updates both the duration label and the price after the native range input changes.
+export async function setExtendLength(page: Page, seconds: number): Promise<number> {
+  const slider = extendLength(page);
+  await slider.evaluate((el, requested) => {
+    if (!(el instanceof HTMLInputElement) || el.type !== "range" || el.disabled) throw new Error("Flow's Extend length control is unavailable.");
+    if (!Number.isInteger(requested) || !el.min || !el.max || requested < Number(el.min) || requested > Number(el.max)) {
+      throw new Error(`Flow's Extend slider cannot select ${requested} seconds.`);
+    }
+    el.valueAsNumber = requested;
+    if (el.valueAsNumber !== requested) throw new Error("Flow's slider cannot represent that length.");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }, seconds);
+  const panel = settingsPopover(page).filter({ has: slider });
+  for (let attempt = 0; attempt < 12; attempt++) {
+    await page.waitForTimeout(attempt === 0 ? 600 : 200);
+    const text = await panel.innerText({ timeout: 2000 });
+    const shown = EXTEND_SECONDS.exec(text)?.[1];
+    const cost = /Generating will use\s+([\d,]+)\s+credits?\b/i.exec(text)?.[1];
+    if (Number(shown) === seconds && cost && /^\d+(?:,\d{3})*$/.test(cost)) {
+      const quote = Number(cost.replaceAll(",", ""));
+      if (Number.isSafeInteger(quote)) return quote;
+    }
+  }
+  throw new Error(`Could not verify Flow's ${seconds}-second Extend setting and credit quote. Nothing was generated.`);
+}
+// The clocks' text, "Total duration: 00:08:00" (mm:ss:ff, 24 fps).
+export const TOTAL_DURATION = /Total duration:\s*(\d+):(\d+):(\d+)/;
+export const CURRENT_TIME = /Current time:\s*(\d+):(\d+):(\d+)/;
+// Flow saves every timeline edit with a POST to its batchexecute endpoint, slowly (still pending after 6 s, mapped
+// 2026-11-30); edits made before the last save finished were lost.
+export const SAVE_REQUEST = /\/data\/batchexecute/;
+// The timeline's scissors: "Split clip" while the playhead is inside a clip ("Move the playhead away from the clip
+// edge" and disabled on an edge).
+export const splitClip = (page: Page) => page.getByRole("button", { name: "Split clip", exact: true });
+// The edit view's title (the clip's name), a level-1 heading in the top bar.
+export const editTitle = (page: Page) => page.getByRole("heading", { level: 1 }).first();
+
+// Add clip (mapped 2026-11-30): the same + menu's "Add clip" opens dialog "Select media" - combobox "Select project"
+// (other projects too), tabs Videos / Uploads, `Upload media`, "Search assets", listbox "Asset list", the previewed
+// clip's Trim start / Trim end sliders with mm:ss:ff clocks, and `Add media`. Adding a clip to a single video turns it
+// into a SCENE: "Creating scene..." over the player, then /project/<id>/scene/<uuid> titled "Untitled Scene <date>",
+// whose `Download scene` gives one stitched mp4 (8.04 s + 5.77 s = 13.82 s, checked). Free: nothing is generated.
+export const addClipItem = (page: Page) => page.getByRole("menuitem", { name: "Add clip", exact: true });
+export const selectMediaDialog = (page: Page) => page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Select media" }) });
+export const creatingScene = (page: Page) => page.getByText(/^Creating scene/);
+// Inside the Select media dialog.
+export const mediaTab = (dialog: Locator, name: string) => dialog.getByRole("tab", { name, exact: true });
+export const mediaOption = (dialog: Locator, name: string) => dialog.getByRole("option", { name, exact: true }).first();
+export const mediaSearch = (dialog: Locator) => dialog.getByRole("textbox", { name: "Search assets" });
+export const mediaAdd = (dialog: Locator) => dialog.getByRole("button", { name: "Add media", exact: true });
+// Edit and scene views: the player's clocks, the timeline, its clips, handles and scroller.
+export const playback = (page: Page) => page.locator(SEL.playback).first();
+export const sceneClips = (page: Page) => page.locator(SEL.sceneClipBox);
+export const clipHandle = (clip: Locator, side: "left" | "right") => clip.locator(side === "left" ? SEL.clipLeftHandle : SEL.clipRightHandle).first();
+export const trimHandles = (page: Page, side: "left" | "right") => page.locator(side === "left" ? SEL.trimLeft : SEL.trimRight);
+export const timelineArea = (page: Page) => page.locator(SEL.timelineArea).first();
+export const projectCards = (page: Page) => page.locator(SEL.projectCard);
+export const zoomIn = (page: Page) => page.getByRole("button", { name: "Zoom in", exact: true });
+export const zoomOut = (page: Page) => page.getByRole("button", { name: "Zoom out", exact: true });
+// A clip's right-click menu: Copy / Paste / Save to Project / Download / Delete.
+export const clipMenuDelete = (page: Page) => overlayContainer(page).getByRole("menuitem", { name: "Delete", exact: true });
+
+// Library (left menu): list "Collections" of buttons named after each collection; `Toggle library` folds it.
+export const collectionEntries = (page: Page) => page.getByRole("list", { name: "Collections" }).getByRole("button");
+
 // ---- Home page ------------------------------------------------------------------------------------------------------
 // flow.google.com: one button "New project", which opens /project/<uuid>.
 export const newProject = (page: Page) => page.getByRole("button", { name: /new project/i }).first();
@@ -405,7 +506,11 @@ export type Where =
   | "agent working"
   | "scene in grid"
   | "tile hovered"
-  | "uploads in grid";
+  | "uploads in grid"
+  | "extend mode"
+  | "add clip menu open"
+  | "select media dialog"
+  | "clip menu open";
 
 export interface Check {
   name: string;
@@ -513,7 +618,6 @@ export const CHECKS: Check[] = [
   { name: "clearAllFilters", where: "filter menu open", locate: clearAllFilters },
   { name: "sortNewest", where: "filter menu open", locate: sortNewest },
   { name: "mainArea", where: "project page", locate: mainArea },
-  { name: "pageBody", where: "project page", locate: pageBody },
   { name: "backButton", where: "edit view", locate: backButton },
   { name: "characterCard", where: "characters view", locate: async (p) => characterCard(p, await sampleCharacter(p)) },
   { name: "doneEditing", where: "character editor", locate: doneEditing },
@@ -532,6 +636,31 @@ export const CHECKS: Check[] = [
   { name: "skipToNextClip", where: "edit view", locate: skipToNextClip },
   { name: "saveFrame", where: "edit view", locate: saveFrame },
   { name: "downloadScene", where: "scene view", locate: downloadScene },
+  { name: "addClip", where: "edit view", locate: addClip },
+  { name: "extendItem", where: "add clip menu open", locate: extendItem },
+  { name: "extendPrompt", where: "extend mode", locate: extendPrompt },
+  { name: "exitExtend", where: "extend mode", locate: exitExtend },
+  { name: "extendLength", where: "extend mode", locate: extendLength },
+  { name: "editTitle", where: "edit view", locate: editTitle },
+  { name: "collectionEntries", where: "collections", locate: collectionEntries },
+  { name: "addClipItem", where: "add clip menu open", locate: addClipItem },
+  { name: "selectMediaDialog", where: "select media dialog", locate: selectMediaDialog },
+  { name: "creatingScene", where: "scene view", locate: creatingScene },
+  { name: "zoomIn", where: "edit view", locate: zoomIn },
+  { name: "splitClip", where: "edit view", locate: splitClip },
+  { name: "mediaTab", where: "select media dialog", locate: (p) => mediaTab(selectMediaDialog(p), TAB.videos) },
+  { name: "mediaOption", where: "select media dialog", locate: async (p) => mediaOption(selectMediaDialog(p), await sampleTitle(p)) },
+  { name: "mediaSearch", where: "select media dialog", locate: (p) => mediaSearch(selectMediaDialog(p)) },
+  { name: "mediaAdd", where: "select media dialog", locate: (p) => mediaAdd(selectMediaDialog(p)) },
+  { name: "playback", where: "edit view", locate: playback },
+  { name: "sceneClips", where: "edit view", locate: sceneClips },
+  { name: "trimHandles", where: "edit view", locate: (p) => trimHandles(p, "right") },
+  { name: "clipHandle", where: "edit view", locate: (p) => clipHandle(sceneClips(p).first(), "right") },
+  { name: "timelineArea", where: "edit view", locate: timelineArea },
+  { name: "projectCards", where: "home page", locate: projectCards },
+  { name: "pageBody", where: "project page", locate: pageBody },
+  { name: "zoomOut", where: "edit view", locate: zoomOut },
+  { name: "clipMenuDelete", where: "clip menu open", locate: clipMenuDelete },
   { name: "newProject", where: "home page", locate: newProject },
   { name: "projectTitle", where: "project page", locate: projectTitle },
 ];
@@ -559,4 +688,18 @@ export const CSS_CHECKS: { name: keyof typeof SEL; where: Where }[] = [
   { name: "topBarMenu", where: "collection view" },
   { name: "selected", where: "collections" },
   { name: "menuItem", where: "tile menu open" },
+  { name: "playback", where: "edit view" },
+  { name: "timeline", where: "edit view" },
+  { name: "trimLeft", where: "edit view" },
+  { name: "trimRight", where: "edit view" },
+  { name: "timeLabel", where: "edit view" },
+  { name: "sceneClip", where: "edit view" },
+  { name: "sceneClipBox", where: "edit view" },
+  { name: "timelineArea", where: "edit view" },
+  { name: "clipLeftHandle", where: "edit view" },
+  { name: "clipRightHandle", where: "edit view" },
+  { name: "playhead", where: "edit view" },
+  { name: "projectCard", where: "home page" },
+  { name: "projectLink", where: "home page" },
+  { name: "projectTitleText", where: "home page" },
 ];

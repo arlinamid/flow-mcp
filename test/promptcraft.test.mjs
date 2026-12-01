@@ -69,3 +69,15 @@ test("edits: keep-the-rest clause once, compound edits flagged", () => {
   assert.equal(pc.composeEditPrompt("Remove the cup, keep everything else the same."), "Remove the cup, keep everything else the same.");
   assert.equal(pc.adviseEdit("change the sky to sunset and add a dog and remove the bench").length, 1);
 });
+
+test("extensions: carry-on clause, and advice on re-describing, cuts, camera, endings and state", () => {
+  const p = pc.composeExtendPrompt("She slows to a walk and stops at the railing");
+  assert.match(p, /continues the clip directly from its last frame/);
+  assert.match(p, /ONE CONTINUOUS SHOT/);
+  assert.match(p, /NO TEXT ON SCREEN/);
+  const good = pc.adviseExtend("Her jacket is still zipped. She slows to a walk and stops at the railing; the camera keeps tracking backwards at her pace. Footsteps and gulls.", 4);
+  assert.deepEqual(good, []);
+  const bad = pc.adviseExtend("Cut to a close-up of her face in a wide stone promenade, photoreal, cinematic. She keeps running.", 4, { camera_at_continue: "The camera pans or tracks left" });
+  for (const re of [/only what happens NEXT/, /same shot carrying on/, /SAME way it moves/, /ONE action with an end/, /Name the sound/, /already true/]) assert.ok(has(bad, re), String(re));
+  assert.ok(has(pc.adviseExtend('Still smiling, she says "We made it, finally, after all those early mornings together." and stops. Camera holds. Gulls.', 3), /spoken words in 3 s/));
+});

@@ -60,6 +60,11 @@ if (/\/collection\//.test(path)) states.add("collection view");
 if (/\/edit\//.test(path)) states.add("edit view");
 if (/\/scene\//.test(path)) states.add("scene view");
 if (/\/character\/[0-9a-f-]{36}/.test(path)) states.add("character editor");
+// Extend mode is told by its chip's text (any wording containing "extend mode"), the Add clip menu by its first item.
+if (states.has("edit view") && (await visible(page.getByRole("button", { name: /extend mode/i })))) states.add("extend mode");
+if (states.has("edit view") && (await visible(page.getByRole("menuitem", { name: /^Add clip$/ })))) states.add("add clip menu open");
+if (await visible(page.getByRole("heading", { name: "Select media" }))) states.add("select media dialog");
+if (await visible(page.getByRole("menuitem", { name: "Save to Project" }))) states.add("clip menu open");
 if ((states.has("project page") || states.has("collection view")) && (await count(page.locator(ui.SEL.tile)))) states.add("grid tiles");
 if (await count(page.locator(ui.SEL.errorTile))) states.add("after a failure");
 if (states.has("grid tiles") && (await count(page.locator(ui.UPLOAD_TILE)))) states.add("uploads in grid");

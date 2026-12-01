@@ -35,7 +35,22 @@ export const KOKORO_VOICES = GRADED.map(([name, label, grade]) => ({
   description: `${name[0] === "b" ? "British" : "American"}, ${name[1] === "m" ? "male" : "female"} · grade ${grade}`,
 }));
 
-export const kokoroReady = () => existsSync(join(CACHE, MODEL, "onnx", "model.onnx"));
+export const kokoroReady = () => kokoroInstalled() && existsSync(join(CACHE, MODEL, "onnx", "model.onnx"));
+
+// Kokoro's packages are optionalDependencies: a failed onnxruntime install (or `npm install --omit=optional` for a slim
+// install) must not stop flow-mcp, only this one voice. Resolving, not importing, keeps the 290 MB runtime out of
+// this process; the worker imports it.
+export function kokoroInstalled(): boolean {
+  try {
+    import.meta.resolve("kokoro-js");
+    import.meta.resolve("@huggingface/transformers");
+    return true;
+  } catch {
+    return false;
+  }
+}
+export const KOKORO_MISSING =
+  "Kokoro (the free local voice) is not installed: it is optional. Install it in the flow-mcp folder with `npm install kokoro-js @huggingface/transformers`, or use engine: \"gemini\".";
 
 // One take at a time: two first-time takes at once would download the model twice into the same folder.
 let queue: Promise<unknown> = Promise.resolve();
@@ -43,6 +58,7 @@ let queue: Promise<unknown> = Promise.resolve();
 export function speakWithKokoro(text: string, voice: string, target: string, speed = 1): Promise<{ output: string; duration: number }> {
   if (!KOKORO_VOICES.some((v) => v.name === voice))
     throw new Error(`Kokoro has no voice "${voice}". Pick one of: ${KOKORO_VOICES.map((v) => v.name).join(", ")}.`);
+  if (!kokoroInstalled()) return Promise.reject(new Error(KOKORO_MISSING));
   const take = queue.then(async () => {
     const stem = target.replace(/\.\w+$/, "");
     const jobFile = stem + ".kokoro.json";

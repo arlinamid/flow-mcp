@@ -124,6 +124,45 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
 - flow_new_project's argument is `title`, not `name`: a test passed `name`, zod dropped it, and the project kept
   Flow's "Nov 29 - 06:18" title. Not a bug in the tool.
 
+## Readiness pass (2026-12-01, docs/READINESS-AUDIT.md, no release: licence and npm name wait)
+
+- WHISPER ON WINDOWS: install-whisper.ps1 now picks the newest release of ANY kind holding whisper-bin-x64.zip (tagged
+  v1.9.x releases carry 0 assets; binaries sit on bNNNN build releases) and judges `--help` by exit code (PowerShell 5.1
+  turned its stderr into a NativeCommandError). Installed b5907 (whisper 1.9.6) to %LOCALAPPDATA%\Programs\whisper.cpp.
+  Captions verified end to end on Windows with a fresh FLOW_MCP_HOME: detect 60 MB + base.en 148 MB + VAD downloaded by
+  themselves, "To be, or not to be." heard, burned, frame checked. On a Flow clip with ambience the first word sat 0.06 s
+  from the onset, "or" 0.3 s early (quiet word in noise).
+- KOKORO ON WINDOWS + GEMINI FALLBACK: first Kokoro take here (model 326 MB, ~2 min). FLOW_MCP_GEMINI_BASE points Gemini
+  TTS at a stand-in; a 429 RESOURCE_EXHAUSTED made narrateHere record with Kokoro + fell_back_from (whisper heard the line
+  word for word, -16.5 LUFS). test/gemini.test.mjs: 429 -> recognised, 403 -> not (the stand-in runs in the test process,
+  so the child must be an ASYNC spawn: spawnSync blocked the loop and deadlocked). Gemini with a real key: still unverified.
+- HEARTBEAT verified live: flow_character through a v2 client with a progressToken, 30 s timeout + resetTimeoutOnProgress:
+  progress at 10/20/30/40 s, answer at 44.6 s.
+- STALE OWNER: the 8787 owner was a 2026-11-30 00:41 process (Claude Desktop's); new tools answered a bare "Not found.".
+  /api/health now returns version/pid/started, an unknown /api/<method> returns unknown_method + owner, and RemoteCore
+  says the owner is older and which app to restart. Still never kill Claude Desktop's process.
+- FLOW_DELIVER LOUDNESS: one measured linear loudnorm stops short at the TP ceiling (Reels: -15.2 LUFS, -0.7 dBTP, FAIL in
+  its own QC). settleLoudness (studio/media.ts) measures the encoded file and re-renders the sound only, ALWAYS from the
+  first encode with the total gain so far, through a plain 48 kHz alimiter 1.5 dB under the ceiling (lowered 0.5 dB when
+  AAC still overshoots), and keeps the best round under the ceiling. Measured dead ends: re-encoding round after round
+  piles up inter-sample peaks; alimiter at 192 kHz came back from AAC 2.7 dB OVER its limit; loudnorm dynamic mode missed
+  by 1.8-2.4 LU on peaky music. Result -14.3 LUFS / -1.7 dBTP on a music film and a speech clip.
+- NEW TESTS (other sessions wrote them; all pass, 100+ tests): test/fixtures/flow/ + flow-driver.test.mjs (a fake Flow
+  page in headless Chrome, launchPersistentContext so downloads take the real CDP path, HOME/TEMP pointed at scratch),
+  studio-tools.test.mjs, captions.test.mjs. Bugs they found, fixed: freshMedia never saw a new video that reused an older
+  clip's title (newTileFlags counts copies, oldest matched first; newErrorTiles uses it too - retryNewErrorTiles still
+  walks by set membership while scrolling); unpackTakes left its flow-takes-* folder; qc missed a freeze ending exactly at
+  an assembled join (assemble writes 3 decimals) - 0.05 s slack. namesIn is exported and tested.
+- CLEAN RUNS: Windows fresh clone (npm 11.19 / Node 24): npm ci 29 s, 502 MB; npm 11 skips install scripts by default
+  (onnxruntime-node, sharp, protobufjs) and Kokoro STILL works on Windows; 100/101 tests pass (whisper skipped without the
+  env); 41 tools; a free image made by the clone's own LocalCore (no port, so the stale owner is untouched), 45 s.
+  WSL Ubuntu 24.04: Node 22, ffmpeg 6.1 present, no Chrome, sudo needs a password (the user installs Chrome there), npm ci
+  2 min. install-ffmpeg.sh had a pipefail bug (`echo | grep -q` reported alimiter/atempo missing); both installers have a
+  check-only mode now (-Check / --check). wsl.exe runs the command through a shell first, so `$?` in a `wsl -- bash -lc`
+  string is expanded too early - test exit codes from a script file (and MSYS_NO_PATHCONV=1 for /mnt paths from Git Bash).
+- The panel's Finish tools were run through its /api (grade, autocut, music_fit, qc, deliver; broll directly with a clip
+  that has speech): all work. The buttons themselves were not clicked: the user was using the browser pane.
+
 ## Flow UI adapter (2026-11-30)
 
 - `src/flow-ui.ts` holds EVERY way the driver finds Flow's UI: role + accessible-name locators as named functions
@@ -1067,3 +1106,54 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
   start, front light at the end (render checked: long shadows toward the camera, silhouette, then lit front).
 - Panel: Light input per storyboard panel; pb_light segmented switch rewrites spec.light.preset; light_text shown and
   appended in Use in Shots. Presets: runner golden, orbit studio, crane dusk, carpass night.
+
+## Projects, Extend, scenes, clip review (2026-11-30, mapped live, the user's call)
+
+- PROJECTS: home page = one `<flow-project-card>` per project (a.project-thumbnail-container[href=/project/<uuid>],
+  .project-title-text). flow_projects / flow_open_project (id, address or exact title; ambiguous titles refused) pin the
+  project in <HOME>/settings.json "project"; queue.add stamps job.project, the runner calls setJobProject, and flow.ts
+  workState() navigates there before any work (getFlowState itself never navigates: flow_status must not move the page
+  under a job). flow_new_project pins too. flow_status: project {id,title} + pinned_project.
+- EXTEND (edit view): timeline + `Add clip` -> menu "Add clip" / "Extend". Extend: block after the clip, prompt box
+  "What happens next?", chip `Exit extend mode`, Settings trigger "4s" -> slider "Extend Length" 3-10 s + live quote
+  (360p: 1 credit/s). The clip's right/left trim handles (div.right-/left-trim-handle) cut it first; the clock
+  "Total duration: mm:ss:ff" (24 fps) verifies every drag (about 101 px/s fully zoomed in). RESULT IS NOT A NEW TILE:
+  Flow stacks it on the clip's own tile ("stacks" badge, history step "Extend", button "Redo Extend"), and the tile's
+  Download gives the whole edited take. Paid run (3 credits, the user's OK): start_at 1, from 6, +3 s -> 8.04 s file,
+  join invisible. A refused quote leaves extend mode and restores the trims (checked twice at max_credits 0).
+- ADD CLIP: the same menu's "Add clip" -> dialog "Select media" (Select project = other projects too; tabs Videos /
+  Uploads; Upload media; Search assets; Asset list; Trim start/end; `Add media`). Adding to a single video turns it
+  into a SCENE ("Creating scene...", /scene/<uuid>, "Untitled Scene <date>"). The dialog's trim AND a trim made in the
+  edit view before the scene existed are DROPPED (0-3 came out 8 s, 2-5 came out 0-5): trims are set on the scene
+  timeline afterwards. Scene timeline: each clip `.cdk-drag.clip` (is-first/is-last/selected), drag the body to
+  reorder (20-step move, works; thumbnails are data: URIs redrawn after a move, so verify by clip widths), right-click
+  menu Copy / Paste / Save to Project / Download / Delete, scroller div.timeline-area, Zoom in/out (101 / 12.6 px/s).
+  TRIM HANDLES ONLY ANSWER ON THE SELECTED CLIP: click its body first. Untrim = drag both handles past the ends.
+- flow_scene is declarative: the final cut in play order (asset | file | keep:n, from/to); runScene adds, deletes
+  (high index first), reorders (verified by widths), trims (untrim, then cut, clock-checked), renames, downloads.
+- flow_clip_review (src/studio/review.ts): 8 fps grey 160 px frames. cut = diff > max(28, 5x median); freeze = 3+
+  frames < 0.35 in a moving clip; smear = sharpness < 60% of the previous second's median for 3+ frames (a plain
+  threshold called a lens change "soft"); opening fade/smear -> keep_from; stray first word -> keep_from; camera =
+  best shift+zoom (bilinear) over 0.25/0.5/1 s, with `explained` < 0.25 -> "mostly people moving" (both example clips
+  say that: an arc is not shift+zoom). media.ts percentile() takes a FRACTION (0.5): passing 50 returned the max.
+- Library: flow_assets lists collection items too (left menu list "Collections" -> each opened, scanned in place);
+  flow_download falls back to collections. The ingredients picker already lists collection items (asset: works).
+- whisper-cli is NOT installed on this PC (captions/transcribe untested on Windows); scripts/install-whisper.ps1
+  written, not run (downloading software needs the user's OK).
+- TIMELINE AS DATA (the user's idea): readTimeline() maps the timeline off the time ruler (scale from the second
+  marks, zero = first clip's left edge) into JSON {pixels_per_second, total, playhead, clips[{clip,start,end,length,
+  selected,handles}]}; flow_timeline returns it (read-only). Every scene step is checked against it.
+- HIDDEN HANDLES: every clip has trim handles; unselected ones are opacity 0 but still take the pointer, neighbours'
+  handles overlap and cover short clips. Mouse presses that only checked the scene's total clock cut the WRONG clip
+  (clip 1 to 0.1 s, twice) while the total looked right. pressPoint() now checks elementFromPoint belongs to the target.
+- PROGRAMMED RULER (the user's call, replaces handle-dragging for cuts): one click on the ruler's numbered row at
+  x = firstClip.x + t * pps puts the playhead at t (Current time clock: exact, at most 1 frame off, corrected); the
+  scissors then read "Split clip" (enabled) -> split -> delete the piece outside via the clip menu. Handles are only
+  dragged OUTWARD (to open a clip fully), which cannot shorten another clip.
+- KEYBOARD: arrow keys in a scene/edit view switch to the previous/next MEDIA in the top rail (the URL changes);
+  they do not trim or move the playhead. There is no window.ng (production build).
+- SLOW SAVES: every timeline edit (split, delete, drag, move, add) is saved by a POST to /data/batchexecute that can
+  still be pending after 6 s. Edits made before the previous save finished were LOST: the timeline showed the cut, a
+  reload did not (clip 1 back to 3.79 s). waitForSaves() tracks those POSTs per page and waits for 800 ms of quiet
+  after every edit; runScene reloads the scene at the end, compares the saved timeline with the expected lengths and
+  runs one more trim pass on a mismatch. Escape in a scene/edit view LEAVES the editor: never use it there.

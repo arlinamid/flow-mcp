@@ -7,6 +7,7 @@ description: Plan, generate and cut a short film or story video with Google Flow
 
 ## 1. Check, then pitch
 1. Call `flow_status` first. If it returns a `hint`, tell the user and stop. Its `playbook` holds the current models and prices.
+   - Pick the Flow project before anything is made: `flow_new_project` (with a `title`) for a new film, or `flow_projects` then `flow_open_project` for an existing one. Every following job goes into that project, even if the Flow window is moved elsewhere. Characters belong to a project.
 2. Pitch three ideas in different genres before generating anything. Each pitch: logline, opening image, three beats (each clip ends on a cliffhanger the next resolves), ending, one line on why it hooks. Let the user pick. See [references/STORY.md](references/STORY.md).
 
 ## 2. Cast and keyframes (free)
@@ -33,13 +34,26 @@ Follow [references/PROMPTS.md](references/PROMPTS.md). The essentials:
 - Joins: `chain_previous: true` starts a clip on the previous clip's last frame. Across separate calls, pass the earlier `.mp4` as `first_frame` (and `first_frame_at` to start from a chosen second). Redo a middle clip with `first_frame` = clip before and `last_frame` = clip after.
 - Call `flow_wait` until `finished` is true. A `still_working` reply with a `task_id` means it is still running: pass the id to `flow_wait`, never call the tool again.
 
-## 5. Check every clip
-Look at 8 frames a second through every move, not only the first and last frame: morphs happen mid-move. Listen to the first second of every take (stray syllables). Redo one clip rather than ship a broken one.
+## 5. Check every clip, like an editor
+- `flow_download` the clip, then `flow_clip_review` it (free). It checks every 1/8 s for jumps, freezes, smearing or morphing, black or fading ends and motion dying out, and hears the words. It returns a verdict (extend / trim_and_extend / regenerate), `keep_from`, `continue_from` (never inside a word), the camera move at that point, a contact sheet and the continue frame.
+- Look at the contact sheet and the continue frame yourself as well: the review flags things, you judge them. Listen to the first second of every take (stray syllables).
+- `regenerate` means it is not worth more credits: fix the prompt (`flow_prompt_check`) and make it again.
+- To lengthen a good clip: `flow_extend` with `start_at: keep_from`, `from: continue_from`, `seconds` 3-10 and `max_credits` (tell the user the price first: on a 360p clip, 1 credit a second). The prompt says only what happens NEXT:
+  - one action with an end;
+  - the camera moving the same way as at the cut;
+  - what is already true at the cut;
+  - the sound that carries on;
+  - if someone was speaking, what they just said.
+  Never re-describe the scene, and never "cut to". The result is the whole take as one file (Flow stacks it on the same tile).
+- Redo one clip rather than ship a broken one.
 
 ## 6. Cut
-`flow_assemble` with `project` (clips in order), then as needed:
+In Flow, free: `flow_scene` builds a scene from project clips or local files, or edits one (`scene` + `keep: n`). Give the final cut in play order with `from`/`to` per clip, and it downloads one mp4. `flow_timeline` reads a scene's timeline back as data (each clip's start, end and length) to check the cut.
+
+Locally, for everything else, `flow_assemble` with `project` (clips in order), then as needed:
 - `trims` per clip `{from, to, volume, fade_in, fade_out, soften_in, crop}`; `soften_in` hides the sharpness jump where a clip continues from a still.
-- `music` + `music_volume`, `duck_music` under a voice, `music_curve` to shape it, `voiceover` from `flow_narrate`.
+- `music` + `music_volume`, `duck_music` under a voice, `music_curve` to shape it, `voiceover` from `flow_narrate`. Fit a track to the film first with `flow_music_fit` (it finds the beat, loops on bar lines and ends on a bar).
+- One look across clips from different takes: `flow_grade` on the finished film (`look` warm, cool, film, punchy... and `match_to` a reference clip), then check it in the contact sheet.
 - `end_hold` to fade out, `end_card` for a closing line, `loudness: -14` for phones, `remove_watermark: true` (always look at the corner afterwards).
 
 Captions: use the **flow-captions** skill. Narration: **flow-narration**. Before handing it over: **flow-delivery** (platform sizes, safe zones, loudness, black and frozen frames).

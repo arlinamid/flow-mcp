@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { shapes } from "../core.js";
 import { PLAYBOOK } from "../playbook.js";
-import { adviseScene } from "../promptcraft.js";
+import { adviseExtend, adviseScene } from "../promptcraft.js";
 import { activeTasks } from "../tasks.js";
 import { background, followJobs, gated, patient, reply, tasks, waitFor, type ToolContext } from "./shared.js";
 
@@ -202,6 +202,76 @@ export function register(server: McpServer, { core, studio, track }: ToolContext
           { acknowledged: args.acknowledge_cost, ask: "flow_continue spends credits without a quote." },
         ),
     ),
+  );
+
+  track(
+    server.registerTool(
+      "flow_extend",
+      {
+        title: "Extend a clip from a chosen frame",
+        description:
+          "Carry a clip already in the Flow project on with Flow's own Extend (edit view: timeline + -> Extend), 3-10 s more, starting exactly where the clip ends - or, with `from`, where an editor would cut it: run flow_clip_review on the downloaded clip first, and pass its continue_from so the new part starts from the last good frame (before a morph, a jump, a freeze or a dead stop, and never inside a word). The clip is cut in Flow's timeline, then extended. Write the prompt as what happens next in the same shot, and keep the camera moving the way flow_clip_review says it moves there. Flow quotes the price first and max_credits is enforced (4 s on a 360p clip = 4 credits). The user approves the spend in an approval prompt where the app supports one. Queued like a generation; use flow_wait for the file.",
+        inputSchema: z.object(shapes.extend),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) =>
+        gated(
+          server,
+          ctx,
+          `Extend the video "${args.asset}" in Flow by ${args.seconds} s${args.start_at !== undefined || args.from !== undefined ? `, keeping ${args.start_at ?? 0}-${args.from ?? "end"} s of it` : ""}? Up to ${args.max_credits} credits (Flow's quote is checked before anything starts).${((n) => (n.length ? ` Before you approve: ${n.slice(0, 2).join(" ")}` : ""))(adviseExtend(args.prompt, args.seconds))}`,
+          "Nothing was queued and nothing was spent.",
+          () => background(server, ctx, "flow_extend", 5000, followJobs(core, () => core.extend(args))),
+        ),
+    ),
+  );
+
+  track(
+    server.registerTool(
+      "flow_scene",
+      {
+        title: "Build or edit a Flow scene",
+        description:
+          "Cut a scene in Flow's own timeline and download it as one mp4. Describe the final cut: `clips` in play order, each a project video (asset), a video on this computer (file, uploaded first; Flow asks the user once about the rights) or - when editing an existing scene (`scene`) - one of its own clips (keep: n). flow-mcp adds the new clips, removes the ones left out, drags them into order and sets each clip's from/to on the timeline, checked against Flow's clock. Free: nothing is generated. Use flow_clip_review for the trims (keep_from, continue_from), flow_extend to lengthen a clip. For music, narration, inserts, captions or a mix, flow_assemble cuts locally instead. Queued like a generation; use flow_wait for the file.",
+        inputSchema: z.object(shapes.scene),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      (args, ctx) => background(server, ctx, "flow_scene", 5000, followJobs(core, () => core.scene(args))),
+    ),
+  );
+
+  server.registerTool(
+    "flow_timeline",
+    {
+      title: "Read a scene's timeline",
+      description:
+        "Open a scene (or a video's edit view) in Flow and return its timeline as data, read off the time ruler: each clip's number, start, end and length in seconds, where its trim handles sit, which one is selected, the playhead and the total. Free, read-only. Use it before flow_scene to see the clips as they are now (keep: n refers to these numbers).",
+      inputSchema: z.object(shapes.timeline),
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    (args, ctx) => reply(patient("flow_timeline", core.timeline(args), ctx)),
+  );
+
+  server.registerTool(
+    "flow_projects",
+    {
+      title: "List Flow projects",
+      description: "List the Google Flow projects on this account (id, title, address), and which one flow-mcp works in. Free. Pick one with flow_open_project.",
+      inputSchema: z.object(shapes.projects),
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    (_args, ctx) => reply(patient("flow_projects", core.projects(), ctx)),
+  );
+
+  server.registerTool(
+    "flow_open_project",
+    {
+      title: "Open a Flow project and work in it",
+      description:
+        "Open a Google Flow project by id, address or exact title (from flow_projects), optionally rename it, and make it the project every following job goes into - queued jobs keep the project they were queued in, even if the Flow window is moved elsewhere. Free.",
+      inputSchema: z.object(shapes.open_project),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    (args, ctx) => reply(patient("flow_open_project", core.open_project(args), ctx)),
   );
 
   server.registerTool(

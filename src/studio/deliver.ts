@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { burnCaptions, type CaptionOptions, type CaptionStyle, type Word } from "../captions.js";
-import { AbortError, ffmpeg, loudnormFilter, probeMedia } from "./media.js";
+import { AbortError, ffmpeg, loudnormFilter, probeMedia, settleLoudness } from "./media.js";
 import { captionPlacement, platform, type Platform } from "./platforms.js";
 import { qc, type QcReport } from "./qc.js";
 
@@ -129,6 +129,11 @@ export async function deliver(o: DeliverOptions): Promise<{ outputs: Delivered[]
     } else {
       step(`${label}: encoding`);
       await ffmpeg([...common, "-crf", "18", "-maxrate", `${videoKbps}k`, "-bufsize", `${videoKbps * 2}k`, ...audio, "-movflags", "+faststart", target], { signal: o.signal, duration, onProgress });
+    }
+
+    if (level && level !== "anull") {
+      step(`${label}: checking the level`);
+      await settleLoudness(target, p.lufs, p.truePeak, { signal: o.signal });
     }
 
     let srt: string | undefined;

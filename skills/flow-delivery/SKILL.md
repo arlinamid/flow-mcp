@@ -30,7 +30,8 @@ Read each export's `qc` summary and issues. For an existing file, run `flow_qc` 
 
 ## 4. Fix
 - Captions over a face or label: return to the uncaptioned, platform-sized video. Use `flow_captions` with the agreed `text`, the same `platform` and a numeric `position` for the new height. Inspect the result with `flow_qc`.
-- Loudness off: re-run `flow_assemble` with `loudness`.
+- Loudness off: `flow_deliver` levels each export to the platform's target and keeps the true peak under -1 dBTP by itself (measured and corrected after encoding); for the master, re-run `flow_assemble` with `loudness`.
+- Colour or exposure differs between clips: `flow_grade` the master (`auto_correct`, a `look`, or `match_to` a reference clip) before making the platform versions.
 - Black or frozen frames at a join: adjust `trims` on that clip.
 - Another platform's frame: export from the master with `flow_deliver` and that platform's ID.
 

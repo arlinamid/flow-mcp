@@ -2,7 +2,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { homedir, tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import type { Locator, Page } from "playwright-core";
-import { HOME_DIR, getFlowPage, inEnglish, runningMode } from "./chrome.js";
+import { HOME_DIR, getFlowPage, inEnglish, pinnedProject, runningMode, savePinnedProject } from "./chrome.js";
 import type { Job } from "./queue.js";
 import { extractZip } from "./platform.js";
 import { cutVideoPart } from "./chain.js";
@@ -12,9 +12,14 @@ export interface FlowState {
   url: string;
   signedIn: boolean;
   inProject: boolean;
+  /** The project open in the Flow tab now (id from the address, title from its name box). */
+  project?: { id: string; title?: string };
+  /** The project jobs go into (flow_open_project / flow_new_project), when one was chosen. */
+  pinned_project?: string;
   plan?: string;
   credits_remaining?: number;
   composer?: string;
+  composer_layout?: "agent-first";
   hint?: string;
 }
 
@@ -32,14 +37,53 @@ export async function getFlowState(detailed = false): Promise<FlowState> {
   const signedIn = !/\/about|accounts\.google\.com/.test(url);
   const inProject = /\/project\//.test(url);
   const state: FlowState = { url, signedIn, inProject };
+  const openId = projectOf(url);
+  if (openId) state.project = { id: openId, title: (await ui.projectTitle(page).inputValue({ timeout: 1500 }).catch(() => "")) || undefined };
+  const pinned = pinnedProject();
+  if (pinned) state.pinned_project = pinned;
   if (!signedIn) state.hint = "Not signed in. Run `npm run login` and sign in to Google in the Flow Chrome window.";
-  else if (!inProject) state.hint = "Signed in, but no project is open. Open or create a project in the Flow Chrome window.";
+  else if (!inProject) state.hint = pinned
+    ? "Signed in; the next job opens the chosen project by itself."
+    : "Signed in, but no project is open. Pick one with flow_projects + flow_open_project, or make one with flow_new_project.";
   else if (detailed) {
     state.plan = await ui.accountDetails(page).innerText().then((t) => t.trim().split("\n")[0], () => undefined);
     state.credits_remaining = await readCredits(page).catch(() => undefined);
     state.composer = await ui.settingsTrigger(page).innerText().then((t) => t.replace(/\s+/g, " ").trim(), () => undefined);
+    // Some accounts get Flow's agent-first composer: no generation-settings button (upstream #24, #18). Generations
+    // refuse there with a clear message; say it up front instead of at the first job.
+    if (/\/project\/[0-9a-f-]{36}\/?(\?|$)/.test(url) && !(await ui.settingsTrigger(page).isVisible().catch(() => false))) {
+      state.composer_layout = "agent-first";
+      state.hint = "Flow shows its agent-first composer on this account (no generation-settings button). flow-mcp cannot drive that layout yet: flow_generate, flow_edit and flow_extend will refuse without spending; flow_agent_images may still work. See README > Known limits.";
+    }
   }
   return state;
+}
+
+const projectOf = (url: string) => url.match(/\/project\/([0-9a-f-]{36})/)?.[1];
+
+// Which project a job works in. The queue sets it for each job from the project chosen when the job was queued, so a
+// later flow_open_project cannot pull a queued job into another project; tools outside the queue use the pinned one.
+// With neither, work happens in whatever project the Flow tab has open (the old behaviour, upstream issue #20).
+let jobProject: string | undefined;
+export function setJobProject(id: string | undefined): void {
+  jobProject = id;
+}
+
+// getFlowState for work: first makes sure the Flow tab is in the target project. getFlowState itself never navigates
+// (flow_status calls it, and must not move the page under a running job).
+async function workState(): Promise<FlowState> {
+  const target = jobProject ?? pinnedProject();
+  if (target) {
+    const page = await getFlowPage();
+    const url = page.url();
+    if (projectOf(url) !== target && !/\/about|accounts\.google\.com/.test(url)) {
+      await page.goto(inEnglish(`https://flow.google.com/project/${target}`), { waitUntil: "domcontentloaded" });
+      await pause(page, 2500);
+      if (projectOf(page.url()) !== target)
+        throw new Error(`Flow did not open the chosen project (${target}); it may have been deleted. Pick another with flow_projects and flow_open_project.`);
+    }
+  }
+  return getFlowState();
 }
 
 // Menus close on Escape; the account panel does not and needs its own close button.
@@ -147,16 +191,18 @@ const tileOf = (page: Page, asset: FlowAsset) => (asset.name ? ui.tileByTitle(pa
 // A failed generation becomes a <flow-error-tile> ("Failed ... You have not been charged") with Flow's own Retry
 // button. Old failures can sit anywhere in the grid, so only error tiles above the first already-known tile count.
 export async function newErrorTiles(page: Page, known: Iterable<string>): Promise<number> {
-  return page.evaluate(([ids, js, sel]: [string[], string, typeof ui.SEL]) => {
-    const seen = new Set(ids);
-    let errors = 0;
-    for (const tile of document.querySelectorAll(sel.tile)) {
-      const id = (eval(js) as (t: Element) => string | undefined)(tile);
-      if (id && seen.has(id)) break;
-      if (tile.querySelector(sel.errorTile)) errors++;
-    }
-    return errors;
-  }, [[...known], ui.TILE_ID_JS, ui.SEL] as [string[], string, typeof ui.SEL]);
+  const tiles = await page.evaluate(([js, sel]: [string, typeof ui.SEL]) => {
+    const idOf = eval(js) as (t: Element) => string | undefined;
+    return [...document.querySelectorAll(sel.tile)].map((t) => ({ id: idOf(t), error: !!t.querySelector(sel.errorTile) }));
+  }, [ui.TILE_ID_JS, ui.SEL] as [string, typeof ui.SEL]);
+  // Counted the same way as freshMedia, so a new tile that shares an older one's title does not end the walk early.
+  const fresh = newTileFlags(tiles.map((t) => t.id), [...known]);
+  let errors = 0;
+  for (const [i, t] of tiles.entries()) {
+    if (t.id && !fresh[i]) break;
+    if (t.error) errors++;
+  }
+  return errors;
 }
 
 // Flow says WHY on the tile (".error-message-text"): a busy server, or a policy refusal such as "This prompt might
@@ -165,7 +211,9 @@ export async function newErrorTiles(page: Page, known: Iterable<string>): Promis
 async function errorReason(page: Page): Promise<string> {
   return ui.readErrorMessage(page).catch(() => "");
 }
-const POLICY = /polic|violat|prominent|safety|not allowed|guideline/i;
+// "third-party content providers" (seen live 2026-12-01 on a clip with a cartoon film as its video reference): a
+// refusal over the INPUT, not a busy server, so Flow's Retry only repeats it.
+const POLICY = /polic|violat|prominent|safety|not allowed|guideline|third[- ]party content|content provider/i;
 
 // Flow's Retry replaces the failed tile with a fresh render of the same prompt and settings, free of charge.
 // Tiles produced by Agent mode only offer Delete, so the button may not be there at all.
@@ -255,8 +303,30 @@ export async function freshMedia(page: Page, before: string[], kind?: MediaKind)
     },
     [ui.TILE_ID_JS, ui.SEL, ui.ATTR.title] as const,
   );
-  const ours = tiles.filter((t) => t.id && !before.includes(t.id) && !t.label.startsWith("fm-") && !t.busy && (!kind || t.kind === kind));
+  const fresh = newTileFlags(tiles.map((t) => t.id), before);
+  const ours = tiles.filter((t, i) => fresh[i] && t.id && !t.label.startsWith("fm-") && !t.busy && (!kind || t.kind === kind));
   return [...new Set(ours.map((t) => t.id!))];
+}
+
+/**
+ * Which tiles (listed newest first, as the grid shows them) were not there `before`. A video at rest is known only by
+ * "title:<its title>", and Flow reuses titles ("Woman climbing granite wall" twice), so this counts copies instead of
+ * asking "was this id seen": the oldest copies are matched against `before` from the bottom up, and any copy left over
+ * at the top is new. With a plain includes() a new take that shared an older clip's title was never seen, and the job
+ * waited out its 12 minutes on a finished, paid clip (found by the fake-Flow fixture, 2026-12-01).
+ */
+export function newTileFlags(ids: (string | undefined)[], before: string[]): boolean[] {
+  const left = new Map<string, number>();
+  for (const id of before) left.set(id, (left.get(id) ?? 0) + 1);
+  const fresh = ids.map(() => true);
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const id = ids[i];
+    if (id && (left.get(id) ?? 0) > 0) {
+      left.set(id, left.get(id)! - 1);
+      fresh[i] = false;
+    }
+  }
+  return fresh;
 }
 
 async function waitForNewMedia(page: Page, before: string[], count: number, timeoutMs: number, job?: Job, kind?: MediaKind): Promise<string[]> {
@@ -290,7 +360,10 @@ async function waitForNewMedia(page: Page, before: string[], count: number, time
     if (POLICY.test(reason)) {
       const hint = /prominent|public figure|celebrit/i.test(reason)
         ? " Flow thinks a face in this scene looks like a real, well-known person, usually one from an uploaded photo or a character made from one. Retrying will not change that: use a character drawn from a description (flow_character with `describe`) instead."
-        : " Retrying the same prompt will not change that.";
+        : /third[- ]party content|content provider/i.test(reason)
+          ? " Flow will not build on material it takes for someone else's content: usually an attached video or image (a film clip, a cartoon in a known studio's style, a branded product). Retrying will not change that: attach your own footage or a free Nano Banana still instead, or leave the reference out."
+          : " Retrying the same prompt will not change that.";
+      if (job) job.credits = 0;
       throw new Error(`Flow refused this generation on policy grounds: "${reason}" Nothing was charged.${hint}`);
     }
     if (retriesLeft > 0) {
@@ -300,6 +373,8 @@ async function waitForNewMedia(page: Page, before: string[], count: number, time
       if (retried) continue;
     }
     if (fresh.length) return fresh;
+    // Flow says on the tile that a failed generation is not charged; the quote read before it must not stand as spent.
+    if (job) job.credits = 0;
     throw new Error(`Flow failed this generation ${failures} time(s) ("${reason || "Sorry, this image/video failed to generate"}"). Nothing was charged. Try again later or reword the prompt.`);
   }
   throw new Error(`Timed out after ${Math.round(timeoutMs / 1000)}s waiting for Flow to finish.`);
@@ -878,12 +953,17 @@ function extensionOf(file: string): string {
 // every take is usable instead of one unplayable archive. The ZIP is kept beside them, renamed, in case it is wanted.
 function unpackTakes(zip: string, targetStem: string): string[] {
   const work = mkdtempSync(join(tmpdir(), "flow-takes-"));
-  const takes = extractZip(zip, work).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const out: string[] = [];
-  for (const [i, path] of takes.entries()) {
-    const dest = `${targetStem}${i ? `-v${i + 1}` : ""}${extensionOf(path)}`;
-    renameSync(path, dest);
-    out.push(dest);
+  try {
+    const takes = extractZip(zip, work).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    for (const [i, path] of takes.entries()) {
+      const dest = `${targetStem}${i ? `-v${i + 1}` : ""}${extensionOf(path)}`;
+      renameSync(path, dest);
+      out.push(dest);
+    }
+  } finally {
+    // Every multi-take download used to leave its empty flow-takes-* folder in the temp dir.
+    rmSync(work, { recursive: true, force: true });
   }
   renameSync(zip, `${targetStem}-takes.zip`);
   if (!out.length) throw new Error("Flow sent a ZIP with nothing usable inside it.");
@@ -1167,7 +1247,7 @@ function writeManifest(name: string, wanted: { id: string; stem: string }[]): vo
 // manifest says which image is which scene) in the batch's own folder; any other collection keeps Flow's titles in
 // `dir`.
 export async function downloadCollection(name: string, dir: string): Promise<string[]> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   await openCollection(page, name);
@@ -1323,7 +1403,7 @@ async function ensureProjectGrid(page: Page): Promise<void> {
 
 // Drives one generation in the Flow tab and returns the downloaded file paths.
 export async function runGeneration(job: Job): Promise<string[]> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   const s = job.params;
@@ -1437,13 +1517,15 @@ export interface FlowAsset {
   name: string;
   kind: "image" | "video" | "scene";
   id?: string;
+  /** Set when the item lives in a Library collection rather than in All media (agent batches move theirs there). */
+  collection?: string;
 }
 
 // Walks the virtualised grid from the top and collects every tile it passes. Recycled tiles sometimes have no
 // media id yet, so entries are keyed by title and the id is filled in from whichever pass saw it.
-async function scanGrid(page: Page, stopAt?: (assets: FlowAsset[]) => boolean): Promise<FlowAsset[]> {
+async function scanGrid(page: Page, stopAt?: (assets: FlowAsset[]) => boolean, inCollection = false): Promise<FlowAsset[]> {
   await dismissOverlays(page);
-  await showAllMedia(page);
+  if (!inCollection) await showAllMedia(page);
   await pause(page, 600);
   await scrollToTop(page);
   const seen = new Map<string, FlowAsset>();
@@ -1458,14 +1540,14 @@ async function scanGrid(page: Page, stopAt?: (assets: FlowAsset[]) => boolean): 
           id: (eval(js) as (t: Element) => string | undefined)(t),
           // A collection sits in the grid as a tile of its own (2026-11-07). It is not media, and its thumbnail
           // changes whenever something is added, so it would pass for a brand-new image.
-          collection: !!t.querySelector(sel.collectionTile),
+          isCollection: !!t.querySelector(sel.collectionTile),
         })),
       [ui.TILE_ID_JS, ui.SEL, ui.ATTR.title] as const,
     );
     for (const a of batch) {
-      if (!a.name || a.collection) continue;
+      if (!a.name || a.isCollection) continue;
       const known = seen.get(a.name);
-      if (!known) seen.set(a.name, a);
+      if (!known) seen.set(a.name, { name: a.name, kind: a.kind, id: a.id });
       else if (!known.id && a.id) known.id = a.id;
     }
     if (stopAt?.([...seen.values()])) break;
@@ -1479,7 +1561,7 @@ async function scanGrid(page: Page, stopAt?: (assets: FlowAsset[]) => boolean): 
 // Characters live in their own left-nav section. With none yet, Flow shows a template chooser instead, so only
 // entries that actually carry a character thumbnail count.
 export async function listCharacters(): Promise<string[]> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   await dismissOverlays(page);
@@ -1536,7 +1618,7 @@ async function savePortrait(page: Page, name: string): Promise<string> {
 // Without a change it only saves the character's current portrait: for a look changed by hand in Flow, or an edit whose
 // portrait never reached disk.
 export async function editCharacter(name: string, change?: string, job?: Job): Promise<{ name: string; portrait?: string; note?: string }> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   await leaveCharacterEditor(page);
@@ -1596,8 +1678,8 @@ export async function editCharacter(name: string, change?: string, job?: Job): P
   return { name, portrait, note };
 }
 
-export async function listAssets(): Promise<FlowAsset[]> {
-  const state = await getFlowState();
+export async function listAssets(library = false): Promise<FlowAsset[]> {
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   // From a scene, clip or character view the grid is not on screen, and the scan found nothing at all (2026-10-12:
@@ -1605,20 +1687,69 @@ export async function listAssets(): Promise<FlowAsset[]> {
   await ensureProjectGrid(page);
   const assets = await scanGrid(page);
   await scrollToTop(page);
+  if (library) assets.push(...(await scanCollections(page)));
   return assets;
+}
+
+// The Library's collections, by name (mapped 2026-11-30: list "Collections" in the left menu, one button each).
+async function collectionNames(page: Page): Promise<string[]> {
+  const entries = ui.collectionEntries(page);
+  if ((await entries.count().catch(() => 0)) && !(await entries.first().isVisible().catch(() => false))) {
+    await ui.toggleLibrary(page).click({ timeout: 4000 }).catch(() => {});
+    await leaveSideMenu(page);
+    await pause(page, 600);
+  }
+  const names = (await entries.allInnerTexts().catch(() => [])).map((t) => t.trim()).filter(Boolean);
+  return [...new Set(names)];
+}
+
+// Everything filed in collections: agent batches move their images out of All media into one (2026-11-07), and users
+// file media there too (upstream #26). Each collection is opened and its grid scanned; the page ends on All media.
+// Nested collections show only if Flow lists them in the same menu (not seen on this account yet).
+async function scanCollections(page: Page, stopAt?: (assets: FlowAsset[]) => boolean): Promise<FlowAsset[]> {
+  const out: FlowAsset[] = [];
+  for (const name of await collectionNames(page)) {
+    const entry = ui.collectionEntry(page, name);
+    if (!(await entry.isVisible().catch(() => false))) continue;
+    await entry.click({ timeout: 5000 }).catch(() => undefined);
+    await leaveSideMenu(page);
+    if (!(await page.waitForURL(/\/collection\//, { timeout: 15_000 }).then(() => true, () => false))) continue;
+    await pause(page, 2000);
+    const items = await scanGrid(page, undefined, true);
+    out.push(...items.map((a) => ({ ...a, collection: name })));
+    if (stopAt?.(out)) break;
+  }
+  await ensureProjectGrid(page).catch(() => undefined);
+  return out;
 }
 
 // Downloads media that already exists in the project, matched by (the start of) its title.
 export async function downloadAsset(name: string, targetStem: string, quality: DownloadQuality): Promise<string[]> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   await ensureProjectGrid(page);
   const matches = (a: FlowAsset) => a.name.toLowerCase().startsWith(name.toLowerCase());
-  const found = (await scanGrid(page, (assets) => assets.some(matches))).find(matches);
-  if (!found) throw new Error(`No asset whose title starts with "${name}". Use flow_assets to list titles.`);
+  let found = (await scanGrid(page, (assets) => assets.some(matches))).find(matches);
+  if (!found) {
+    // Not in All media: look in the Library's collections, and download it from inside its collection.
+    const inLibrary = (await scanCollections(page, (assets) => assets.some(matches))).find(matches);
+    if (inLibrary?.collection) {
+      await ui.collectionEntry(page, inLibrary.collection).click({ timeout: 5000 });
+      await leaveSideMenu(page);
+      await page.waitForURL(/\/collection\//, { timeout: 15_000 });
+      await pause(page, 2000);
+      await scanGrid(page, (assets) => assets.some(matches), true);
+      found = inLibrary;
+    }
+  }
+  if (!found) throw new Error(`No asset whose title starts with "${name}", in All media or any collection. Use flow_assets to list titles.`);
   if (found.kind === "scene") return downloadScene(page, found, targetStem);
-  return downloadTile(page, tileOf(page, found), targetStem, quality);
+  try {
+    return await downloadTile(page, tileOf(page, found), targetStem, quality);
+  } finally {
+    if (found.collection) await ensureProjectGrid(page).catch(() => undefined);
+  }
 }
 
 // Moves one item in the open project to Flow's Trash. Flow keeps it there with Restore and Delete permanently, so this
@@ -1652,7 +1783,7 @@ async function countTitled(page: Page, name: string): Promise<number> {
 }
 
 export async function trashAsset(name: string): Promise<{ trashed: string }> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   await ensureProjectGrid(page);
@@ -1731,7 +1862,7 @@ export function rememberCharacter(name: string, look: string): void {
 }
 
 export async function createCharacter(c: CharacterParams, job?: Job): Promise<{ name: string; url: string; portrait?: string }> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   // A description generates the portrait first (free image), then the character is built from that picture.
@@ -1847,7 +1978,7 @@ const EDIT_TIMEOUT_MS = 10 * 60_000;
 // Video-to-video edit in Flow's edit view ("make it sunset", "remove the cup"). Flow shows no quote here, so the
 // cost is measured from the balance instead (a 4 s Omni clip cost 20 credits). The result is a new tile.
 export async function runEdit(job: Job): Promise<string[]> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   const s = job.params;
@@ -1904,6 +2035,841 @@ export async function runEdit(job: Job): Promise<string[]> {
   const after = await readCredits(page).catch(() => undefined);
   if (balance !== undefined && after !== undefined) job.credits = balance - after;
   return saved;
+}
+
+// ---- Extend (mapped 2026-11-30) ----------------------------------------------------------------------------------
+// In the edit view the timeline's `Add clip` -> `Extend` appends an "Extend" block after the clip; the prompt box asks
+// "What happens next?", the Settings trigger opens slider "Extend Length" (3-10 s) with a live quote, and the clip's
+// right trim handle cuts its end first, so the new part starts from a frame chosen by flow_clip_review.
+
+async function totalSeconds(page: Page): Promise<number> {
+  const m = ui.TOTAL_DURATION.exec(await ui.playback(page).innerText({ timeout: 5000 }).catch(() => ""));
+  return m ? Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / 24 : NaN;
+}
+
+// Pixels per second on the timeline, from where its second marks sit.
+async function timelineScale(page: Page): Promise<number> {
+  const xs = await page.evaluate((sel) => [...document.querySelectorAll(sel)].map((l) => ({ t: Number(l.textContent), x: l.getBoundingClientRect().x })), ui.SEL.timeLabel);
+  const pts = xs.filter((p) => Number.isFinite(p.t));
+  if (pts.length < 2) throw new Error("Could not read the timeline's second marks in Flow's edit view.");
+  const a = pts[0], b = pts[pts.length - 1];
+  return (b.x - a.x) / (b.t - a.t);
+}
+
+async function dragRightTrimBy(page: Page, dx: number, side: "right" | "left" = "right"): Promise<void> {
+  const r = await ui.trimHandles(page, side).first().boundingBox();
+  if (!r) throw new Error("Flow's edit view shows no trim handle on the clip.");
+  const x0 = r.x + r.width / 2, y = r.y + r.height / 2;
+  await page.mouse.move(x0, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) {
+    await page.mouse.move(x0 + (dx * i) / 12, y);
+    await pause(page, 35);
+  }
+  await page.mouse.up();
+  await waitForSaves(page);
+}
+
+// Cuts the clip to end at `to` seconds, checked against Flow's own clock and corrected (a frame is ~4 px).
+async function trimClipEnd(page: Page, to: number): Promise<number> {
+  const full = await totalSeconds(page);
+  if (!Number.isFinite(full)) throw new Error("Could not read the clip's length in Flow's edit view.");
+  if (to >= full - 1 / 24) return full;
+  const pps = await timelineScale(page);
+  let now = full;
+  for (let attempt = 0; attempt < 4 && Math.abs(now - to) > 1.5 / 24; attempt++) {
+    await dragRightTrimBy(page, (to - now) * pps);
+    now = await totalSeconds(page);
+  }
+  if (Math.abs(now - to) > 0.25) throw new Error(`Could not cut the clip to ${to.toFixed(2)} s in Flow (it reads ${now.toFixed(2)} s). Nothing was generated.`);
+  return now;
+}
+
+// Cuts the clip's head so it starts at `at` seconds: the left handle moves right and the clock loses that much.
+async function trimClipStart(page: Page, at: number): Promise<number> {
+  const full = await totalSeconds(page);
+  if (!Number.isFinite(full)) throw new Error("Could not read the clip's length in Flow's edit view.");
+  const want = full - at;
+  const pps = await timelineScale(page);
+  let now = full;
+  for (let attempt = 0; attempt < 4 && Math.abs(now - want) > 1.5 / 24; attempt++) {
+    await dragRightTrimBy(page, (now - want) * pps, "left");
+    now = await totalSeconds(page);
+  }
+  if (Math.abs(now - want) > 0.25) throw new Error(`Could not cut the clip's first ${at.toFixed(2)} s in Flow (it reads ${now.toFixed(2)} s long). Nothing was generated.`);
+  return full - now;
+}
+
+// Back to the clip's full length: a drag past either end stops at that end.
+async function untrimClip(page: Page): Promise<void> {
+  const pps = await timelineScale(page).catch(() => 100);
+  await dragRightTrimBy(page, -30 * pps, "left").catch(() => undefined);
+  await dragRightTrimBy(page, 30 * pps).catch(() => undefined);
+}
+
+async function leaveExtendMode(page: Page): Promise<void> {
+  await page.keyboard.press("Escape").catch(() => undefined);
+  const exit = ui.exitExtend(page);
+  if (await exit.isVisible().catch(() => false)) await exit.click({ timeout: 4000 }).catch(() => undefined);
+}
+
+export async function runExtend(job: Job): Promise<string[]> {
+  const state = await workState();
+  if (!state.signedIn || !state.inProject) throw new Error(state.hint);
+  const page = await getFlowPage();
+  const s = job.params;
+  const title = s.extend_asset!;
+  const seconds = s.extend_seconds ?? 4;
+  trackSaves(page);
+
+  await ensureProjectGrid(page);
+  const balance = await readCredits(page).catch(() => undefined);
+  const matches = (a: FlowAsset) => a.kind === "video" && a.name.toLowerCase().startsWith(title.toLowerCase());
+  const found = (await scanGrid(page, (assets) => assets.some(matches))).find(matches);
+  if (!found) throw new Error(`No video whose title starts with "${title}". Use flow_assets to list titles.`);
+  const tile = tileOf(page, found);
+  await tile.scrollIntoViewIfNeeded();
+  await tile.click();
+  await page.waitForURL(/\/edit\//, { timeout: 20_000 });
+  await pause(page, 3000);
+
+  let started = false;
+  let cutTo: number | undefined;
+  let cutFrom: number | undefined;
+  const fullLength = await totalSeconds(page);
+  try {
+    step(job, "cutting the clip");
+    // Head first: afterwards the timeline starts at start_at, so the end point moves back by the same amount.
+    if (s.extend_start !== undefined) cutFrom = await trimClipStart(page, s.extend_start);
+    if (s.extend_from !== undefined) cutTo = (cutFrom ?? 0) + (await trimClipEnd(page, s.extend_from - (cutFrom ?? 0)));
+
+    step(job, "opening Extend");
+    for (let i = 0; i < 3 && !(await ui.extendItem(page).isVisible().catch(() => false)); i++) {
+      await ui.addClip(page).click({ timeout: 5000 }).catch(() => undefined);
+      await pause(page, 900);
+    }
+    await ui.extendItem(page).click({ timeout: 5000 }).catch(() => {
+      throw new Error("Flow's edit view offered no Extend (timeline + -> Extend). Nothing was generated.");
+    });
+    await ui.extendPrompt(page).waitFor({ state: "visible", timeout: 10_000 });
+
+    step(job, "setting the length");
+    const slider = ui.extendLength(page);
+    for (let i = 0; i < 3 && !(await slider.isVisible().catch(() => false)); i++) {
+      await ui.settingsTrigger(page).last().click({ timeout: 5000 }).catch(() => undefined);
+      await slider.waitFor({ state: "visible", timeout: 3000 }).catch(() => undefined);
+    }
+    if (!(await slider.isVisible().catch(() => false))) throw new Error("Could not open Extend's length setting. Nothing was generated.");
+    const quote = await ui.setExtendLength(page, seconds);
+    if (quote > s.max_credits) throw new Error(`Flow quotes ${quote} credits for this extension, above max_credits=${s.max_credits}. Nothing was generated.`);
+    job.credits = quote;
+    await closeSettings(page);
+
+    step(job, "writing what happens next");
+    const box = ui.extendPrompt(page);
+    await box.click();
+    const prompt = s.prompt.replace(/\s*\n+\s*/g, " ").trim();
+    await page.keyboard.type(prompt, { delay: 8 });
+    await pause(page, 600);
+    const start = ui.startGeneration(page);
+    if (!(await start.isEnabled().catch(() => false))) throw new Error("Flow did not accept the prompt (Start generation stayed disabled). Nothing was generated.");
+    await start.click();
+    started = true;
+  } catch (err) {
+    if (!started) {
+      await leaveExtendMode(page);
+      if (cutTo !== undefined || cutFrom !== undefined) await untrimClip(page);
+    }
+    throw err;
+  }
+
+  step(job, "extending");
+  const deadline = Date.now() + EDIT_TIMEOUT_MS;
+  let seenProgress = false;
+  for (;;) {
+    await pause(page, 3000);
+    const text = await ui.mainArea(page).innerText().catch(() => "");
+    const pct = text.match(/(\d+)%/)?.[0];
+    job.progress = pct;
+    if (pct) seenProgress = true;
+    else if (seenProgress) break;
+    if (Date.now() > deadline) throw new Error("Timed out waiting for Flow to finish the extension. Check Flow before running it again: it may be charged.");
+  }
+  job.progress = undefined;
+  await pause(page, 2000);
+  const sceneLength = await totalSeconds(page);
+  writeDebug(`extend-${job.id}`, `scene length ${sceneLength} (clip ${fullLength}, head cut ${cutFrom}, cut to ${cutTo})\n` + (await ui.pageBody(page).ariaSnapshot().catch(() => "")));
+
+  // The result is NOT a new tile (first paid run, 2026-11-30): Flow stacks it on the clip's own tile as a new version
+  // (a "stacks" badge; the edit history gains an "Extend" step and a "Redo Extend" button), and that tile's Download
+  // now gives the whole edited take - the kept part of the clip plus the new seconds (5 s + 3 s = 8.04 s).
+  if (!Number.isFinite(sceneLength) || sceneLength < seconds) throw new Error("Flow finished but the timeline does not show the extension. Look at the clip in Flow before running it again: it may be charged.");
+  await ui.backButton(page).click();
+  await pause(page, 2500);
+  await ensureProjectGrid(page);
+  const again = (await scanGrid(page, (assets) => assets.some((a) => a.name === found.name))).find((a) => a.name === found.name) ?? found;
+  mkdirSync(s.output_dir, { recursive: true });
+  const saved = await downloadTile(page, tileOf(page, again), join(s.output_dir, s.file_stem), s.download_quality ?? "original");
+  const after = await readCredits(page).catch(() => undefined);
+  if (balance !== undefined && after !== undefined) job.credits = balance - after;
+  job.note = `Extended "${found.name}"${cutFrom !== undefined ? `, its first ${cutFrom.toFixed(2)} s cut,` : ""}${cutTo !== undefined ? ` from ${cutTo.toFixed(2)} s` : ""} by ${seconds} s: the file is the whole take (${sceneLength.toFixed(2)} s). Flow keeps it as a new version on the same tile; the clip's edit view shows "Redo Extend" and its history.`;
+  return saved;
+}
+
+// ---- Scenes (mapped 2026-11-30) ----------------------------------------------------------------------------------
+// Flow's own stitching. In a clip's edit view the timeline's + -> "Add clip" opens dialog "Select media" (generated
+// videos, uploads, other projects); `Add media` puts it after the selected clip and the first add turns the clip into
+// a SCENE (/scene/<uuid>, "Untitled Scene <date>"). On a scene's timeline every clip is a .cdk-drag (drag it to
+// reorder) with its own left and right trim handle; right-click gives Copy / Paste / Save to Project / Download /
+// Delete; `Download scene` gives one stitched mp4. The timeline scrolls in div.timeline-area, Zoom in/out change its
+// scale (about 101 px a second fully in, 12.6 fully out). Nothing is generated: free.
+// Trims are set on the timeline, not in the dialog: the first live run showed the dialog's trim and a trim made in the
+// edit view before the scene existed both being dropped (a 0-3 s request came out 8 s, 2-5 s came out 0-5 s).
+
+export interface SceneClip {
+  asset?: string;
+  file?: string;
+  keep?: number;
+  from?: number;
+  to?: number;
+}
+
+async function waitSceneSettled(page: Page): Promise<void> {
+  const busy = ui.creatingScene(page);
+  for (let i = 0; i < 60 && (await busy.isVisible().catch(() => false)); i++) await pause(page, 1000);
+  await pause(page, 1500);
+}
+
+const sceneClips = ui.sceneClips;
+
+// Saves in flight, per page. A scene edit must wait for Flow's save before the next one: the first live builds lost a
+// trim that way (the timeline showed it, a reload did not). Measured: a split's save (rpc oWTRd) takes ~6.4 s, then
+// two short follow-ups; all done within ~10 s. A request begun before a page change (edit view -> scene) may never
+// report finishing, so the list is emptied on navigation and anything older than 40 s is ignored.
+const pendingSaves = new WeakMap<Page, Map<unknown, number>>();
+function trackSaves(page: Page): Map<unknown, number> {
+  let map = pendingSaves.get(page);
+  if (map) return map;
+  map = new Map();
+  const m = map;
+  const done = (r: unknown) => m.delete(r);
+  page.on("request", (r) => {
+    if (r.method() === "POST" && ui.SAVE_REQUEST.test(r.url())) m.set(r, Date.now());
+  });
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  page.on("framenavigated", (f) => {
+    if (f === page.mainFrame()) m.clear();
+  });
+  pendingSaves.set(page, map);
+  return map;
+}
+
+async function waitForSaves(page: Page, timeoutMs = 45_000): Promise<void> {
+  const map = trackSaves(page);
+  await pause(page, 600); // let the edit's request start
+  const deadline = Date.now() + timeoutMs;
+  const busy = () => [...map.values()].some((t) => Date.now() - t < 40_000);
+  let quietSince = 0;
+  while (Date.now() < deadline) {
+    if (busy()) quietSince = 0;
+    else if (!quietSince) quietSince = Date.now();
+    else if (Date.now() - quietSince >= 800) return;
+    await pause(page, 200);
+  }
+  // Carry on: the saved scene is read back after a reload at the end, which catches a save that was lost.
+}
+
+async function zoomTimeline(page: Page, dir: "in" | "out"): Promise<void> {
+  const button = dir === "in" ? ui.zoomIn(page) : ui.zoomOut(page);
+  for (let i = 0; i < 10; i++) {
+    if (!(await button.isVisible().catch(() => false)) || (await button.isDisabled().catch(() => true))) break;
+    await button.click({ timeout: 3000 }).catch(() => undefined);
+    await pause(page, 250);
+  }
+  await pause(page, 400);
+}
+
+// Scrolls the timeline so an element sits in the middle of the window.
+async function centreOnTimeline(page: Page, target: Locator): Promise<void> {
+  const box = await target.boundingBox();
+  const width = (await page.evaluate(() => window.innerWidth));
+  if (!box || (box.x > 120 && box.x + Math.min(box.width, 40) < width - 120)) return;
+  await ui.timelineArea(page).evaluate((el, dx) => (el.scrollLeft += dx), box.x - width / 2);
+  await pause(page, 400);
+}
+
+// Every clip has trim handles, invisible (opacity 0) unless the clip is selected, yet they still take the pointer.
+// Neighbouring clips' handles overlap, and on a short clip they cover its body, so a press "on" a handle or a clip can
+// land on another clip's handle and trim the wrong clip (the first live builds cut clip 1 to 0.1 s that way while the
+// scene's clock looked right). So every press point is checked first: what is under the pointer must belong to the
+// target, and a press on a clip's body must not hit any handle.
+async function pressPoint(page: Page, target: Locator, body: boolean): Promise<{ x: number; y: number }> {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("That part of Flow's scene timeline is not on screen.");
+  const width = (await page.evaluate(() => window.innerWidth));
+  const fx = body ? [0.5, 0.35, 0.65, 0.2, 0.8] : [0.5, 0.25, 0.75, 0.1, 0.9];
+  const fy = [0.5, 0.25, 0.75];
+  let blocker = "";
+  for (const yf of fy)
+    for (const xf of fx) {
+      const x = box.x + box.width * xf, y = box.y + box.height * yf;
+      if (x < 4 || x > width - 4) continue;
+      const verdict = await target.evaluate(
+        (el, [px, py, isBody, handleSel]) => {
+          const hit = document.elementFromPoint(px as number, py as number);
+          if (!hit) return "nothing";
+          if (!el.contains(hit)) return `${hit.tagName.toLowerCase()}.${String((hit as HTMLElement).className).split(" ")[0]}`;
+          return isBody && hit.closest(handleSel as string) ? "a handle" : "ok";
+        },
+        [x, y, body, `${ui.SEL.clipLeftHandle}, ${ui.SEL.clipRightHandle}`] as const,
+      );
+      if (verdict === "ok") return { x, y };
+      blocker = verdict;
+    }
+  throw new Error(`Could not find a clear spot to press on Flow's scene timeline (${blocker ? `in the way: ${blocker}` : `it is off screen at x ${Math.round(box.x)}-${Math.round(box.x + box.width)} of ${width}`}).`);
+}
+
+async function dragBy(page: Page, target: Locator, dx: number): Promise<void> {
+  const width = (await page.evaluate(() => window.innerWidth));
+  let left = dx;
+  for (let hop = 0; hop < 14 && Math.abs(left) >= 0.5; hop++) {
+    await centreOnTimeline(page, target);
+    const { x: x0, y } = await pressPoint(page, target, false);
+    // Every hop starts and ends inside the window: a handle released off-screen left the next drag dead.
+    const room = left < 0 ? -(x0 - 8) : width - 8 - x0;
+    const step = left < 0 ? Math.max(left, room, -500) : Math.min(left, room, 500);
+    if (Math.abs(step) < 0.5) {
+      await ui.timelineArea(page).evaluate((el, d) => (el.scrollLeft += d), left < 0 ? -300 : 300);
+      await pause(page, 300);
+      continue;
+    }
+    await page.mouse.move(x0, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(x0 + (step * i) / 10, y);
+      await pause(page, 30);
+    }
+    await page.mouse.up();
+    await waitForSaves(page);
+    left -= step;
+  }
+}
+
+// Trim handles only answer on the SELECTED clip: a click on its body (clear of every handle) selects it.
+async function selectSceneClip(page: Page, index: number): Promise<void> {
+  const clip = sceneClips(page).nth(index);
+  await centreOnTimeline(page, clip);
+  const isSelected = async () => /\bselected\b/.test((await clip.getAttribute("class")) ?? "");
+  for (let attempt = 0; attempt < 3 && !(await isSelected()); attempt++) {
+    // A transparent menu backdrop can swallow the click (seen after a split): click it away first, never Escape.
+    await clearBackdrops(page);
+    await centreOnTimeline(page, clip);
+    const { x, y } = await pressPoint(page, clip, attempt === 0);
+    await page.mouse.click(x, y);
+    await pause(page, 700);
+  }
+  if (!(await isSelected())) {
+    const box = await clip.boundingBox();
+    const under = box
+      ? await page.evaluate(([x, y]) => {
+          const e = document.elementFromPoint(x, y);
+          return e ? `${e.tagName.toLowerCase()}.${String((e as HTMLElement).className).slice(0, 60)}` : "nothing";
+        }, [box.x + box.width / 2, box.y + box.height / 2] as const)
+      : "no box";
+    throw new Error(`Could not select clip ${index + 1} on Flow's scene timeline (under the pointer: ${under}).`);
+  }
+}
+
+// The timeline as data, read off the time ruler: x -> seconds with the ruler's own scale (its second marks) and its
+// zero at the first clip's left edge (the scene always starts there), so it holds at any zoom and scroll.
+export interface TimelineClip {
+  clip: number;
+  start: number;
+  end: number;
+  length: number;
+  selected: boolean;
+  /** Where its trim handles sit on the ruler (left = start, right = end). */
+  handles: { left: number; right: number };
+}
+export interface Timeline {
+  pixels_per_second: number;
+  total: number;
+  playhead?: number;
+  clips: TimelineClip[];
+}
+
+export async function readTimeline(page: Page): Promise<Timeline> {
+  const raw = await page.evaluate((sel) => {
+    const rect = (e: Element | null) => (e ? e.getBoundingClientRect() : null);
+    const labels = [...document.querySelectorAll(sel.timeLabel)].map((l) => ({ t: Number(l.textContent), x: l.getBoundingClientRect().x })).filter((l) => Number.isFinite(l.t));
+    const clips = [...document.querySelectorAll(sel.sceneClipBox)].map((c) => {
+      const r = c.getBoundingClientRect();
+      const lh = rect(c.querySelector(sel.clipLeftHandle));
+      const rh = rect(c.querySelector(sel.clipRightHandle));
+      return { x: r.x, w: r.width, selected: c.classList.contains("selected"), lx: lh?.x, rx: rh ? rh.x + rh.width : undefined };
+    });
+    const ph = rect(document.querySelector(sel.playhead));
+    return { labels, clips, playheadX: ph ? ph.x + ph.width / 2 : undefined };
+  }, ui.SEL);
+  if (raw.labels.length < 2 || !raw.clips.length) throw new Error("Flow's scene timeline is not on screen.");
+  const a = raw.labels[0], b = raw.labels[raw.labels.length - 1];
+  const pps = (b.x - a.x) / (b.t - a.t);
+  const x0 = raw.clips[0].x;
+  const sec = (x: number) => Math.round(((x - x0) / pps) * 100) / 100;
+  const clips = raw.clips.map((c, i) => ({
+    clip: i + 1,
+    start: sec(c.x),
+    end: sec(c.x + c.w),
+    length: Math.round((c.w / pps) * 100) / 100,
+    selected: c.selected,
+    handles: { left: sec(c.lx ?? c.x), right: sec(c.rx ?? c.x + c.w) },
+  }));
+  const total = await totalSeconds(page);
+  return {
+    pixels_per_second: Math.round(pps * 10) / 10,
+    total: Number.isFinite(total) ? Math.round(total * 100) / 100 : clips[clips.length - 1].end,
+    ...(raw.playheadX !== undefined ? { playhead: sec(raw.playheadX) } : {}),
+    clips,
+  };
+}
+
+// Each clip's length in seconds, from the ruler (about 0.01 s fully zoomed in).
+async function clipSeconds(page: Page): Promise<number[]> {
+  return (await readTimeline(page)).clips.map((c) => c.length);
+}
+
+// Read-only: opens a scene (or a video's edit view) and returns its timeline, then goes back to the grid.
+export async function sceneTimeline(name: string): Promise<Timeline & { title: string; kind: "scene" | "video" }> {
+  const state = await workState();
+  if (!state.signedIn || !state.inProject) throw new Error(state.hint);
+  const page = await getFlowPage();
+  await ensureProjectGrid(page);
+  const matches = (x: FlowAsset) => (x.kind === "scene" || x.kind === "video") && x.name.toLowerCase().startsWith(name.toLowerCase());
+  const found = (await scanGrid(page, (assets) => assets.some(matches))).find(matches);
+  if (!found) throw new Error(`No scene or video whose title starts with "${name}". Use flow_assets to list titles.`);
+  await openTile(page, found.name, true, [found.kind], /\/(edit|scene)\//);
+  try {
+    await zoomTimeline(page, "in");
+    return { title: found.name, kind: found.kind === "scene" ? "scene" : "video", ...(await readTimeline(page)) };
+  } finally {
+    await ui.backButton(page).click().catch(() => {});
+    await pause(page, 2000);
+    await ensureProjectGrid(page).catch(() => {});
+  }
+}
+
+
+async function currentSeconds(page: Page): Promise<number> {
+  const m = ui.CURRENT_TIME.exec(await ui.playback(page).innerText({ timeout: 5000 }).catch(() => ""));
+  return m ? Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / 24 : NaN;
+}
+
+// The programmed ruler: the playhead goes to `t` seconds by one click on the ruler's numbered row at the x the ruler
+// itself gives for t (first clip's left edge + t x pixels per second), checked on Flow's "Current time" clock and
+// corrected. Measured: 1.00, 2.50 and 6.50 s exact, 4.25 s one frame off before correction. No handle is touched.
+async function setPlayhead(page: Page, t: number): Promise<number> {
+  let x: number | undefined;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const g = await page.evaluate(
+      (sel) => {
+        const l = document.querySelector(sel.timeLabel)?.getBoundingClientRect();
+        const c = document.querySelector(sel.sceneClipBox)?.getBoundingClientRect();
+        return l && c ? { y: l.y + l.height / 2, x0: c.x } : null;
+      },
+      ui.SEL,
+    );
+    if (!g) throw new Error("Flow's scene timeline is not on screen.");
+    const pps = await timelineScale(page);
+    const width = (await page.evaluate(() => window.innerWidth));
+    const want = g.x0 + t * pps;
+    if (want < 40 || want > width - 40) {
+      await ui.timelineArea(page).evaluate((el, dx) => (el.scrollLeft += dx), want - width / 2);
+      await pause(page, 400);
+      continue;
+    }
+    x = x === undefined ? want : x;
+    await clearBackdrops(page);
+    await page.mouse.click(x, g.y);
+    await pause(page, 450);
+    const got = await currentSeconds(page);
+    if (Math.abs(got - t) <= 0.5 / 24) return got;
+    x += (t - got) * pps;
+  }
+  const got = await currentSeconds(page);
+  if (Math.abs(got - t) > 1.5 / 24) throw new Error(`Could not put Flow's playhead at ${t.toFixed(2)} s (it is at ${got.toFixed(2)} s).`);
+  return got;
+}
+
+// Splits the clip under the playhead at `t`; the timeline must then hold one more clip, with a join at t.
+async function splitAt(page: Page, t: number): Promise<void> {
+  const before = (await readTimeline(page)).clips.length;
+  await setPlayhead(page, t);
+  const button = ui.splitClip(page);
+  if (!(await button.isEnabled().catch(() => false))) throw new Error(`Flow will not split at ${t.toFixed(2)} s (the playhead is on a clip's edge).`);
+  await button.click({ timeout: 5000 });
+  await waitForSaves(page);
+  const after = await readTimeline(page);
+  if (after.clips.length !== before + 1) throw new Error(`Flow did not split the clip at ${t.toFixed(2)} s.`);
+  if (!after.clips.some((c) => Math.abs(c.start - t) <= 0.06)) throw new Error(`Flow split the clip, but not at ${t.toFixed(2)} s.`);
+}
+
+// Sets clip `index` of the open scene to source seconds [from, to]: opened to its full length with its handles (an
+// outward drag, the one move that cannot cut the wrong clip short), then cut by the programmed ruler - split at the
+// exact second, delete the piece outside - and every step checked on the timeline read off the ruler. Returns the
+// clip's full length.
+async function trimSceneClip(page: Page, index: number, from?: number, to?: number): Promise<number> {
+  // Handles looked up inside the clip itself: some clips render none until selected, so a global nth() can point at
+  // the wrong clip's handle or at nothing (a re-trim waited 30 s on one).
+  const left = ui.clipHandle(sceneClips(page).nth(index), "left");
+  const right = ui.clipHandle(sceneClips(page).nth(index), "right");
+  await zoomTimeline(page, "in");
+  await selectSceneClip(page, index);
+  // The playhead's hit area (16 px) sits over the handles when it rests on a clip edge - where every split leaves it.
+  const parkPlayhead = async () => {
+    const c = (await readTimeline(page)).clips[index];
+    await setPlayhead(page, (c.start + c.end) / 2).catch(() => undefined);
+  };
+  await parkPlayhead();
+  const lengths = async () => (await readTimeline(page)).clips.map((c) => c.length);
+  const others = (all: number[], skip: number[]) => all.filter((_, k) => !skip.includes(k));
+  const before = await lengths();
+  for (let i = 0; i < 8; i++) {
+    const was = (await lengths())[index];
+    await dragBy(page, left, -2000);
+    await dragBy(page, right, 2000);
+    if (Math.abs((await lengths())[index] - was) < 0.03) break;
+  }
+  const opened = await lengths();
+  const unchanged = (now: number[], ref: number[], skip: number[]) => {
+    const a = others(now, skip), b = others(ref, skip);
+    const k = a.findIndex((s, i) => Math.abs(s - b[i]) > 0.1);
+    if (k >= 0) throw new Error(`Trimming clip ${index + 1} changed another clip's length. Check the scene in Flow.`);
+  };
+  unchanged(opened, before, [index]);
+  const full = opened[index];
+  const a = Math.max(0, Math.min(from ?? 0, full - 0.5));
+  const b = Math.max(a + 0.5, Math.min(to ?? full, full));
+  if (b < full - 1 / 24) {
+    const start = (await readTimeline(page)).clips[index].start;
+    await splitAt(page, start + b);
+    await deleteSceneClip(page, index + 1);
+  }
+  if (a > 1 / 24) {
+    const start = (await readTimeline(page)).clips[index].start;
+    await splitAt(page, start + a);
+    await deleteSceneClip(page, index);
+  }
+  const now = await lengths();
+  if (now.length !== opened.length) throw new Error(`Trimming clip ${index + 1} left ${now.length} clips instead of ${opened.length}. Check the scene in Flow.`);
+  if (Math.abs(now[index] - (b - a)) > 0.1) throw new Error(`Could not trim clip ${index + 1} to ${a.toFixed(2)}-${b.toFixed(2)} s (it is ${now[index].toFixed(2)} s long).`);
+  unchanged(now, opened, [index]);
+  return full;
+}
+
+// A zoom where the shortest clip is wide enough to grab clear of its handles (48 px), as far out as allows it.
+async function zoomForMoves(page: Page): Promise<void> {
+  await zoomTimeline(page, "out");
+  for (let i = 0; i < 10; i++) {
+    const pps = await timelineScale(page);
+    const shortest = Math.min(...(await clipWidths(page)));
+    if (shortest >= 48) return;
+    const zin = ui.zoomIn(page);
+    if (await zin.isDisabled().catch(() => true)) return;
+    await zin.click({ timeout: 3000 }).catch(() => undefined);
+    await pause(page, 300);
+    void pps;
+  }
+}
+
+// Drags clip `from` to slot `to` (0-based); Flow's clips are CDK drag items, so the pointer travels in steps.
+async function moveSceneClip(page: Page, from: number, to: number): Promise<void> {
+  if (from === to) return;
+  await zoomForMoves(page);
+  const clips = sceneClips(page);
+  await centreOnTimeline(page, clips.nth(Math.min(from, to)));
+  const src = await pressPoint(page, clips.nth(from), true);
+  const dst = await clips.nth(to).boundingBox();
+  if (!dst) throw new Error("Flow's scene timeline does not show both clips.");
+  const x1 = to > from ? dst.x + dst.width * 0.75 : dst.x + dst.width * 0.25;
+  await page.mouse.move(src.x, src.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) {
+    await page.mouse.move(src.x + ((x1 - src.x) * i) / 20, src.y + (i < 20 ? 2 : 0));
+    await pause(page, 40);
+  }
+  await pause(page, 300);
+  await page.mouse.up();
+  await waitForSaves(page);
+}
+
+async function deleteSceneClip(page: Page, index: number): Promise<void> {
+  await zoomTimeline(page, "in");
+  const clip = sceneClips(page).nth(index);
+  await centreOnTimeline(page, clip);
+  // Anywhere inside this clip, its own handles included: a split-off piece can be narrower than its two handles.
+  // A transparent backdrop left by an earlier click swallowed the right-click once (2026-11-30), so backdrops are
+  // clicked away first - never Escape, which leaves the scene editor altogether.
+  const del = ui.clipMenuDelete(page);
+  for (let attempt = 0; attempt < 3 && !(await del.isVisible().catch(() => false)); attempt++) {
+    await clearBackdrops(page);
+    const { x, y } = await pressPoint(page, clip, false);
+    await page.mouse.click(x, y, { button: "right" });
+    await del.waitFor({ state: "visible", timeout: 2500 }).catch(() => undefined);
+  }
+  const before = await sceneClips(page).count();
+  await del.click({ timeout: 5000 });
+  // Wait for the timeline to settle: one clip fewer, and the menu and its backdrop gone.
+  for (let i = 0; i < 20 && (await sceneClips(page).count()) >= before; i++) await pause(page, 300);
+  await del.waitFor({ state: "hidden", timeout: 5000 }).catch(() => undefined);
+  await clearBackdrops(page);
+  await waitForSaves(page);
+}
+
+// A clip's identity on the timeline is its width, i.e. its length: thumbnails are data: URIs that Flow redraws after a
+// move (the first live reorder worked, and a thumbnail check reported that it had not).
+const clipWidths = (page: Page) =>
+  page.evaluate((sel) => [...document.querySelectorAll(sel)].map((c) => c.getBoundingClientRect().width), ui.SEL.sceneClipBox);
+
+async function addClipToScene(page: Page, clip: { name: string; upload: boolean }): Promise<void> {
+  // The + sits after the SELECTED clip, so select the last one to append at the end.
+  // Flow puts the new clip after the clip under the PLAYHEAD (a build with the playhead at 0 put the third clip
+  // second), so the playhead goes into the last clip by the programmed ruler, and that clip is selected as well.
+  await zoomTimeline(page, "in");
+  const tl = await readTimeline(page);
+  const lastClip = tl.clips[tl.clips.length - 1];
+  await setPlayhead(page, (lastClip.start + lastClip.end) / 2);
+  await selectSceneClip(page, tl.clips.length - 1);
+  for (let i = 0; i < 3 && !(await ui.addClipItem(page).isVisible().catch(() => false)); i++) {
+    await ui.addClip(page).last().click({ timeout: 5000 }).catch(() => undefined);
+    await pause(page, 900);
+  }
+  await ui.addClipItem(page).click({ timeout: 5000 }).catch(() => {
+    throw new Error("Flow's timeline offered no \"Add clip\".");
+  });
+  const dialog = ui.selectMediaDialog(page);
+  await dialog.waitFor({ state: "visible", timeout: 10_000 });
+  await ui.mediaTab(dialog, clip.upload ? ui.TAB.uploads : ui.TAB.videos).click({ timeout: 4000 }).catch(() => undefined);
+  await pause(page, 800);
+  const option = ui.mediaOption(dialog, clip.name);
+  if (!(await option.isVisible().catch(() => false))) {
+    await ui.mediaSearch(dialog).fill(clip.name).catch(() => undefined);
+    await pause(page, 1500);
+  }
+  if (!(await option.isVisible().catch(() => false))) {
+    await page.keyboard.press("Escape");
+    throw new Error(`"${clip.name}" is not in Flow's Select media list (${clip.upload ? "Uploads" : "Videos"}).`);
+  }
+  if ((await option.getAttribute(ui.ATTR.selected)) !== "true") await option.click();
+  await pause(page, 1200);
+  await ui.mediaAdd(dialog).click({ timeout: 5000 });
+  await dialog.waitFor({ state: "hidden", timeout: 15_000 }).catch(() => undefined);
+  await waitSceneSettled(page);
+  await waitForSaves(page);
+}
+
+async function openTile(page: Page, name: string, exact: boolean, kinds: FlowAsset["kind"][], url: RegExp): Promise<void> {
+  const matches = (a: FlowAsset) => kinds.includes(a.kind) && (a.name === name || (!exact && a.name.toLowerCase().startsWith(name.toLowerCase())));
+  const found = (await scanGrid(page, (assets) => assets.some(matches))).find(matches);
+  if (!found) throw new Error(`No ${kinds.join(" or ")} called "${name}" in the project. Use flow_assets to list titles.`);
+  const tile = tileOf(page, found);
+  await tile.scrollIntoViewIfNeeded();
+  await hoverTile(page, tile);
+  const box = await tile.boundingBox();
+  if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  else await tile.click();
+  await page.waitForURL(url, { timeout: 20_000 });
+  await pause(page, 3500);
+}
+
+// Builds or edits a scene to match `scene_clips`: the final cut in play order. Entries name a project video (asset),
+// a local video (file, uploaded first) or, when editing an existing scene (scene_edit), one of its clips (keep: n,
+// 1-based). Existing clips not kept are deleted; then the order is fixed; then every clip with from/to is trimmed.
+export async function runScene(job: Job): Promise<string[]> {
+  const state = await workState();
+  if (!state.signedIn || !state.inProject) throw new Error(state.hint);
+  const page = await getFlowPage();
+  const s = job.params;
+  const want = s.scene_clips ?? [];
+  trackSaves(page);
+  await ensureProjectGrid(page);
+
+  // Local files go up first (videos meet Flow's rights question, which only the user may answer).
+  const names = new Map<number, { name: string; upload: boolean }>();
+  for (const [i, c] of want.entries()) {
+    if (c.file) {
+      step(job, `uploading clip ${i + 1}`);
+      names.set(i, { name: await uploadAsset(page, job, c.file, `clip${i + 1}`), upload: true });
+    } else if (c.asset) names.set(i, { name: c.asset, upload: false });
+  }
+
+  // slot[k] = which entry of `want` timeline clip k is; existing clips that are not kept get -1.
+  let slot: number[];
+  await ensureProjectGrid(page);
+  if (s.scene_edit) {
+    step(job, "opening the scene");
+    await openTile(page, s.scene_edit, false, ["scene"], /\/scene\//);
+    await zoomTimeline(page, "out");
+    const existing = await sceneClips(page).count();
+    slot = Array.from({ length: existing }, (_, k) => want.findIndex((c) => c.keep === k + 1));
+    for (const c of want) if (c.keep !== undefined && (c.keep < 1 || c.keep > existing)) throw new Error(`keep: ${c.keep} - the scene has ${existing} clips.`);
+  } else {
+    step(job, "opening the first clip");
+    const first = names.get(0)!;
+    await openTile(page, first.name, first.upload, ["video"], /\/(edit|scene)\//);
+    slot = [0];
+  }
+
+  for (const [i] of want.entries()) {
+    if (slot.includes(i) || !names.has(i)) continue;
+    step(job, `adding clip ${i + 1} of ${want.length}`);
+    await zoomTimeline(page, "in");
+    const beforeLens = (await readTimeline(page)).clips.map((c) => c.length);
+    await addClipToScene(page, names.get(i)!);
+    await zoomTimeline(page, "in");
+    const afterLens = (await readTimeline(page)).clips.map((c) => c.length);
+    if (afterLens.length <= beforeLens.length) throw new Error(`Clip ${i + 1} ("${names.get(i)!.name}") did not land on the scene's timeline.`);
+    // Flow inserts after the SELECTED clip; a live build put the third clip second. Find where the new clip went (the
+    // slot whose removal gives back the old lengths) and drag it to the end if it is not there.
+    const fits = afterLens
+      .map((_, j) => j)
+      .filter((j) => afterLens.filter((_, k) => k !== j).every((l, k) => Math.abs(l - beforeLens[k]) <= 0.06));
+    // The first add turns a single video into a scene built from the ORIGINAL clip, so its length may change (an
+    // earlier trim in its edit view is dropped); with one clip before, the new one can only be second.
+    const landed = beforeLens.length === 1 ? 1 : fits.includes(afterLens.length - 1) ? afterLens.length - 1 : fits[0];
+    if (landed === undefined) throw new Error(`Adding clip ${i + 1} changed the other clips. Check the scene in Flow.`);
+    if (landed !== afterLens.length - 1) {
+      step(job, `moving clip ${i + 1} to the end`);
+      await moveSceneClip(page, landed, afterLens.length - 1);
+      await zoomTimeline(page, "in");
+      const moved = (await readTimeline(page)).clips.map((c) => c.length);
+      const expectedOrder = [...afterLens.filter((_, k) => k !== landed), afterLens[landed]];
+      if (moved.some((l, k) => Math.abs(l - expectedOrder[k]) > 0.06)) throw new Error(`Flow put clip ${i + 1} in slot ${landed + 1} and it could not be moved to the end.`);
+    }
+    slot.push(i);
+  }
+  if (!/\/scene\//.test(page.url())) throw new Error("Flow did not turn the clips into a scene.");
+
+  try {
+  for (let k = slot.length - 1; k >= 0; k--) {
+    if (slot[k] !== -1) continue;
+    step(job, `removing clip ${k + 1}`);
+    const before = await sceneClips(page).count();
+    await deleteSceneClip(page, k);
+    if ((await sceneClips(page).count()) >= before) throw new Error(`Flow did not delete clip ${k + 1} from the scene.`);
+    slot.splice(k, 1);
+  }
+
+  // Order: put entry 0 first, then entry 1, ... by dragging each into place; the thumbnails confirm every move.
+  for (let target = 0; target < slot.length; target++) {
+    const at = slot.indexOf(target);
+    if (at === target) continue;
+    step(job, `moving clip ${target + 1} into place`);
+    await zoomForMoves(page);
+    const widths = await clipWidths(page);
+    const expected = [...widths];
+    expected.splice(target, 0, ...expected.splice(at, 1));
+    await moveSceneClip(page, at, target);
+    const now = await clipWidths(page);
+    // Clips of the same length cannot be told apart this way; then the move is taken on trust.
+    const distinct = new Set(widths.map((w) => Math.round(w))).size === widths.length;
+    if (distinct && now.some((w, k) => Math.abs(w - expected[k]) > 2)) throw new Error(`Flow did not move clip ${at + 1} to position ${target + 1}.`);
+    const [moved] = slot.splice(at, 1);
+    slot.splice(target, 0, moved);
+  }
+
+  // Flow's scene editor keeps a client copy that can drift from what it saves (a live run showed 4 clips on screen
+  // and 3 after a reload, and a "video failed to load" state with every clip's dragging and menu disabled). The saved
+  // scene is the truth: after each clip's cut the scene is reloaded and that clip checked; a mismatch gets the cut
+  // again (each cut opens the clip fully first, so repeating it is safe).
+  const reloadScene = async () => {
+    await waitForSaves(page);
+    for (let i = 0; i < 3; i++) {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await ui.playback(page).waitFor({ state: "visible", timeout: 30_000 }).catch(() => undefined);
+      await pause(page, 3500);
+      const disabled = await page.evaluate((sel) => [...document.querySelectorAll(sel)].some((c) => c.classList.contains("cdk-drag-disabled")), ui.SEL.sceneClipBox);
+      if (!disabled) break;
+    }
+    await zoomTimeline(page, "in");
+  };
+  // The clip order as built (lengths in play order), to check that the saved scene kept it.
+  await zoomTimeline(page, "in");
+  const built = (await readTimeline(page)).clips.map((c) => c.length);
+  await reloadScene();
+  const expected = (await readTimeline(page)).clips.map((c) => c.length);
+  if (expected.length === built.length && expected.some((l, k) => Math.abs(l - built[k]) > 0.1))
+    throw new Error(`The saved scene does not keep the clips as put together (saved ${expected.map((l) => l.toFixed(2)).join(" / ")} s, built ${built.map((l) => l.toFixed(2)).join(" / ")} s). Check it in Flow.`);
+  if (expected.length !== slot.length) throw new Error(`The saved scene has ${expected.length} clips, not the ${slot.length} that were put together. Check it in Flow.`);
+  for (let k = 0; k < slot.length; k++) {
+    const c = want[slot[k]];
+    if (c.from === undefined && c.to === undefined && c.keep !== undefined) continue;
+    for (let attempt = 0; ; attempt++) {
+      step(job, `${attempt ? "re-trimming" : "trimming"} clip ${k + 1}`);
+      const full = await trimSceneClip(page, k, c.from, c.to);
+      const a = Math.max(0, Math.min(c.from ?? 0, full - 0.5));
+      expected[k] = Math.max(a + 0.5, Math.min(c.to ?? full, full)) - a;
+      await reloadScene();
+      let now = (await readTimeline(page)).clips.map((x) => x.length);
+      // A split can be saved while the delete of the piece it cut off is lost (a race in Flow's saving, seen live):
+      // the piece is back after the reload, recognisable by its length - the head is `a` long, the tail full - b.
+      for (let fix = 0; fix < 2 && now.length > expected.length; fix++) {
+        const head = a > 1 / 24 && Math.abs(now[k] - a) <= 0.1;
+        const tail = Math.abs((now[k + 1] ?? -1) - (full - expected[k] - a)) <= 0.1 && Math.abs(now[k] - expected[k]) <= 0.1;
+        if (!head && !tail) break;
+        step(job, `removing a cut-off piece of clip ${k + 1}`);
+        await deleteSceneClip(page, head ? k : k + 1);
+        await reloadScene();
+        now = (await readTimeline(page)).clips.map((x) => x.length);
+      }
+      const ok = now.length === expected.length && now.every((l, i) => i > k || Math.abs(l - expected[i]) <= 0.1);
+      if (ok) break;
+      if (attempt >= 2) throw new Error(`Flow did not keep clip ${k + 1} as cut (saved: ${now.map((l) => l.toFixed(2)).join(" / ")} s; wanted clip ${k + 1} = ${expected[k].toFixed(2)} s).`);
+    }
+  }
+  } catch (err) {
+    // Say what the timeline looks like now, read off the ruler, so the next step starts from facts.
+    const now = await readTimeline(page).catch(() => undefined);
+    if (now) (err as Error).message += ` Timeline now: ${now.clips.map((c) => `${c.clip}: ${c.start}-${c.end} s`).join(", ")} (${now.total} s).`;
+    throw err;
+  }
+
+  const titleBox = ui.projectTitle(page);
+  if (s.scene_title?.trim()) {
+    await titleBox.fill(s.scene_title.trim()).catch(() => undefined);
+    await titleBox.press("Enter").catch(() => undefined);
+    await pause(page, 1200);
+  }
+  const title = (await titleBox.inputValue().catch(() => "")) || s.scene_title || "";
+  await zoomTimeline(page, "in");
+  const timeline = await readTimeline(page);
+  const total = timeline.total;
+
+  step(job, "downloading the scene");
+  await useOwnDownloadDir(page);
+  const before = downloadsNow();
+  await ui.downloadScene(page).click();
+  const file = await waitForDownloadedFile(page, before, 600_000);
+  mkdirSync(s.output_dir, { recursive: true });
+  const target = `${join(s.output_dir, s.file_stem)}${extensionOf(file)}`;
+  renameSync(file, target);
+  await ui.backButton(page).click().catch(() => {});
+  await pause(page, 2000);
+  await ensureProjectGrid(page).catch(() => {});
+  job.credits = 0;
+  job.note = `Scene "${title}": ${slot.length} clips (${timeline.clips.map((c) => `${c.clip}: ${c.start}-${c.end} s`).join(", ")}), ${total.toFixed(2)} s, downloaded as one file. It stays in the project: flow_download "${title}" fetches it again, flow_scene with scene: "${title}" edits it.`;
+  return [target];
+}
+
+// A snapshot of what Flow showed, for checking a new path after its first runs (<HOME>/debug).
+function writeDebug(name: string, text: string): void {
+  try {
+    const dir = join(HOME_DIR, "debug");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${name}.txt`), text.slice(0, 200_000));
+  } catch {
+    // never let a debug note break a paid job
+  }
 }
 
 // The agent session panel hides the composer, so a toggle attempted underneath it does nothing at all. Leaving agent
@@ -2212,7 +3178,7 @@ async function agentRound(
 // demonstrated: save the clip's last frame, Animate that image (which switches Flow into agent mode by itself), then
 // add the avatar or character as a second chip. Verified step by step against the live UI on 2026-09-20.
 export async function runContinue(job: Job): Promise<string[]> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   const s = job.params;
@@ -2324,7 +3290,7 @@ export async function runContinue(job: Job): Promise<string[]> {
 }
 
 export async function runAgentBatch(job: Job): Promise<string[]> {
-  const state = await getFlowState();
+  const state = await workState();
   if (!state.signedIn || !state.inProject) throw new Error(state.hint);
   const page = await getFlowPage();
   const s = job.params;
@@ -2510,5 +3476,80 @@ export async function createProject(title?: string): Promise<{ id: string; url: 
     await page.waitForTimeout(1200);
   }
   const shown = (await name.inputValue().catch(() => "")) || title || "";
+  savePinnedProject(id);
   return { id, url: `https://flow.google.com/project/${id}`, title: shown };
+}
+
+export interface FlowProject {
+  id: string;
+  title: string;
+  url: string;
+}
+
+// Flow's home page lists every project as a <flow-project-card> (mapped 2026-11-30). The list can grow as it scrolls,
+// so it is read until a scroll adds nothing. Leaves the Flow tab on the home page: callers must not run under a job.
+export async function listProjects(): Promise<FlowProject[]> {
+  const page = await getFlowPage();
+  await page.goto(inEnglish("https://flow.google.com/"), { waitUntil: "domcontentloaded" });
+  if (/\/about|accounts\.google\.com/.test(page.url())) throw new Error("Not signed in. Run `npm run login` and sign in to Google in the Flow Chrome window.");
+  await ui.projectCards(page).first().waitFor({ state: "attached", timeout: 30_000 }).catch(() => undefined);
+  const read = () =>
+    page.evaluate(
+      (sel) =>
+        [...document.querySelectorAll(sel.projectCard)].map((card) => ({
+          href: card.querySelector(sel.projectLink)?.getAttribute("href") ?? "",
+          title: (card.querySelector(sel.projectTitleText)?.textContent ?? "").trim(),
+        })),
+      ui.SEL,
+    );
+  let rows = await read();
+  for (let i = 0; i < 20; i++) {
+    await page.mouse.wheel(0, 4000);
+    await pause(page, 900);
+    const more = await read();
+    if (more.length <= rows.length) break;
+    rows = more;
+  }
+  const seen = new Set<string>();
+  const out: FlowProject[] = [];
+  for (const r of rows) {
+    const id = projectOf(r.href);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, title: r.title, url: `https://flow.google.com/project/${id}` });
+  }
+  return out;
+}
+
+// Opens a project by id, address or exact title (case-insensitive), makes it the one jobs go into, and optionally
+// renames it. Titles repeat (Flow's default names are dates), so an ambiguous title is refused with the ids to pick from.
+export async function openProject(ref: string, renameTo?: string): Promise<FlowProject> {
+  const wanted = ref.trim();
+  let id = projectOf(wanted) ?? (/^[0-9a-f-]{36}$/.test(wanted) ? wanted : undefined);
+  let title = "";
+  if (!id) {
+    const all = await listProjects();
+    const hits = all.filter((p) => p.title.toLowerCase() === wanted.toLowerCase());
+    if (hits.length > 1) throw new Error(`${hits.length} projects are called "${wanted}": ${hits.map((p) => p.id).join(", ")}. Open one by its id.`);
+    if (!hits.length) {
+      const near = all.filter((p) => p.title.toLowerCase().includes(wanted.toLowerCase())).slice(0, 5);
+      throw new Error(`No project is called "${wanted}".${near.length ? ` Close: ${near.map((p) => `"${p.title}" (${p.id})`).join(", ")}.` : " flow_projects lists them all."}`);
+    }
+    id = hits[0].id;
+    title = hits[0].title;
+  }
+  const page = await getFlowPage();
+  await page.goto(inEnglish(`https://flow.google.com/project/${id}`), { waitUntil: "domcontentloaded" });
+  await pause(page, 2500);
+  if (projectOf(page.url()) !== id) throw new Error(`Flow did not open project ${id}: it may not exist on this account.`);
+  const name = ui.projectTitle(page);
+  await name.waitFor({ state: "visible", timeout: 15_000 }).catch(() => undefined);
+  if (renameTo?.trim()) {
+    await name.fill(renameTo.trim()).catch(() => undefined);
+    await name.press("Enter").catch(() => undefined);
+    await pause(page, 1200);
+  }
+  title = (await name.inputValue().catch(() => "")) || renameTo || title;
+  savePinnedProject(id);
+  return { id, title, url: `https://flow.google.com/project/${id}` };
 }

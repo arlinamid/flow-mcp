@@ -18,7 +18,9 @@ export function scratch(label) {
   mkdirSync(home, { recursive: true });
   mkdirSync(out, { recursive: true });
   const port = String(20000 + Math.floor(Math.random() * 20000));
-  return { base, home, out, port, env: { ...process.env, FLOW_MCP_HOME: home, FLOW_MCP_OUTPUT: out, FLOW_MCP_PORT: port } };
+  // FLOW_MCP_DAEMON=0: the first MCP process drives Flow itself, as before the background owner existed, so a test never
+  // leaves a detached owner running. test/update.test.mjs turns it on.
+  return { base, home, out, port, env: { ...process.env, FLOW_MCP_HOME: home, FLOW_MCP_OUTPUT: out, FLOW_MCP_PORT: port, FLOW_MCP_DAEMON: "0" } };
 }
 
 export function hasFfmpeg() {

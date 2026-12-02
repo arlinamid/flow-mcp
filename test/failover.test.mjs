@@ -93,3 +93,28 @@ test("with nobody calling, exactly one of two clients takes the port and the oth
     await stop(owner.child);
   }
 });
+
+test("with the background owner on, two idle clients replace a stopped owner with ONE background owner", async () => {
+  const s = scratch("failover-daemon");
+  const env = { ...s.env, FLOW_MCP_DAEMON: "1", FLOW_MCP_DAEMON_IDLE_MS: "15000", FLOW_MCP_OWNER_CHECK_MS: "300" };
+  const owner = await startOwner(env, s.port);
+  const a = await mcpClient(env);
+  const b = await mcpClient(env);
+  let next;
+  try {
+    await stop(owner.child);
+    next = await until("a background owner", async () => {
+      const h = await health(s.port);
+      return h && h.pid !== owner.pid ? h : null;
+    });
+    assert.equal(next.kind, "daemon");
+    await new Promise((r) => setTimeout(r, 3000));
+    assert.equal((await health(s.port)).pid, next.pid, "the port stayed with one owner");
+    for (const c of [a, b]) assert.equal((await c.call("flow_techniques", {})).isError, false);
+  } finally {
+    await a.close();
+    await b.close();
+    await stop(owner.child);
+    if (next?.pid) try { process.kill(next.pid); } catch {}
+  }
+});

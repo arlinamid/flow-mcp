@@ -172,7 +172,8 @@ Nothing needs to run all the time.
 | | Starts | Stops |
 |---|---|---|
 | **The Flow tools in your assistant** | By themselves, when the assistant app opens | When you quit the app |
-| **Flow Studio, the control panel** | While your assistant is open: ask it for the Flow Studio link (`flow_status` returns it) and open that; after the first time, **http://127.0.0.1:8787** works on its own. Without one: double-click **Flow Studio.command** (Mac) or **Flow Studio.cmd** (Windows) in the `flow-mcp` folder, and it opens the panel for you | When you quit the assistant, or close the Flow Studio window you started |
+| **The Flow driver** (works Flow for every app at once: Codex, Claude, the panel) | By itself, in the background, the first time an app needs Flow | By itself, 10 minutes after the last app closes |
+| **Flow Studio, the control panel** | While your assistant is open: ask it for the Flow Studio link (`flow_status` returns it) and open that; after the first time, **http://127.0.0.1:8787** works on its own. Without one: double-click **Flow Studio.command** (Mac) or **Flow Studio.cmd** (Windows) in the `flow-mcp` folder, and it opens the panel for you | When the Flow driver stops, or when you close the Flow Studio window you started |
 | **The Flow Chrome window** | `npm run login`, or by itself when the tool needs Flow | Close it any time; keep it open while something is being made |
 
 So Flow Studio is only running while your assistant is open, or while its own window is. If the panel says
@@ -226,8 +227,11 @@ Voice, Restyle, Cut, Captions.
 
 ## Updating
 
-Tell your assistant: *"Update Flow MCP: in my flow-mcp folder, run git pull, then npm install, then npm run
-build."* Or run them yourself in the `flow-mcp` folder:
+Ask your assistant to *"update Flow MCP"*, or press **⬆ Update** in Flow Studio when it shows. You see what is new
+and approve it; flow-mcp then downloads it, builds it and switches Flow over once nothing is being made. Your apps
+keep running. Restart them later, when it suits you, to get any new tools.
+
+Or run these yourself in the `flow-mcp` folder:
 
 ```bash
 git pull
@@ -241,4 +245,4 @@ npm install
 npm run build
 ```
 
-Then restart your assistant app so it picks up the new version.
+Then press **⬆ Reload** in Flow Studio (or restart your assistant app) so Flow runs the new version.

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { updateHere } from "./update.js";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
@@ -422,6 +423,15 @@ export const shapes = {
   },
   trash: { name: z.string().min(1).describe("Exact title of the item to move to Flow's Trash, as listed by flow_assets.") },
   set_key: { key: z.string().min(1).max(200) },
+  update: {
+    action: z
+      .enum(["check", "apply", "reload"])
+      .default("check")
+      .describe(
+        "check: is a newer flow-mcp on GitHub, and does the Flow driver run the build on disk (free, changes nothing). apply: pull it (fast-forward only), npm install if the dependencies changed, build, and restart the Flow driver on the new build. reload: only restart the Flow driver on what is built here now.",
+      ),
+    acknowledge: z.boolean().optional().describe("apply in an app without approval prompts: true once the user has agreed to pull and run the new code."),
+  },
   discard: { path: z.string().min(1).describe("A saved film, still, narration or whole project folder inside the films folder, to move to this computer's bin (Mac Trash, Windows Recycle Bin).") },
   outputs: {},
   characters: {},
@@ -777,6 +787,7 @@ export interface Core {
   trash(a: Args<"trash">): Promise<unknown>;
   discard(a: Args<"discard">): Promise<unknown>;
   set_key(a: Args<"set_key">): Promise<unknown>;
+  update(a: Args<"update">): Promise<unknown>;
   continue_shot(a: Args<"continue_shot">): Promise<unknown>;
   agent(a: Args<"agent">): Promise<unknown>;
   outputs(): Promise<unknown>;
@@ -933,6 +944,11 @@ export class LocalCore implements Core {
       );
     }
     return { output_dir, jobs: jobs.map(jobView), ...(advice.length ? { advice } : {}) };
+  }
+
+  /** Nothing queued or generating: the Flow driver may hand over to a newer build (flow_update). */
+  isIdle(): boolean {
+    return !this.queue.list().some((j) => j.status === "queued" || j.status === "running");
   }
 
   async wait({ job_ids, timeout_seconds }: Args<"wait">) {
@@ -1252,6 +1268,7 @@ export class LocalCore implements Core {
   blocking = blockingHere;
   storyboard = storyboardHere;
   narrate = narrateHere;
+  update = updateHere;
 
   async techniques({ category }: Args<"techniques">) {
     return TECHNIQUES.filter((t) => !category || t.category === category);

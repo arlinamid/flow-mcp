@@ -176,6 +176,26 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   with that note, instead of "finished" with no jobs.
 - test/failover.test.mjs: stray owner + clients, owner killed -> next call works on a new owner; two idle clients ->
   exactly one takes the port, both work. Clients started from older code still have no failover until their app restarts.
+- BACKGROUND OWNER + flow_update (same day, the user's pick): the Flow driver now runs in its own detached process,
+  dist/owner.js (src/daemon.ts connectOrStart: probe the port -> flow-mcp answers = client; free = spawn owner.js, wait
+  for it; anything else = the old startServer rules). Every app's MCP process is a client. FLOW_MCP_DAEMON=0 = old
+  behaviour (test/helpers scratch() sets it so tests leave no detached owners). The owner logs to <HOME>/owner.log,
+  exits after FLOW_MCP_DAEMON_IDLE_MS (10 min) with no request at all (clients ping every 15 s), and on hand-over.
+  /api/health now has `built` (dist/server.js mtime at start) and `kind` (daemon|app|studio).
+- HAND-OVER (server.ts handOff, POST /api/handoff): refused while jobs are queued/running or a call is in flight;
+  server.close() (do NOT await its callback: it waits for the hand-off request's own connection = deadlock) +
+  closeIdleConnections, start owner.js from disk, wait for a new pid, re-listen if none came. An app process that owned
+  the port becomes a client (onRelease); the daemon exits. On the owner itself (panel), it waits for the request to end.
+- flow_update (src/update.ts, runs in the caller): check = git fetch of the branch's upstream, ahead/behind, commits,
+  uncommitted, versions, owner stale (built < dist on disk); apply = gated approval (elicitation, else acknowledge:
+  true), ff-only pull, `npm install` (NOT ci: ci wipes node_modules first) only when package*.json changed, npm run
+  build, hand-over if the owner is stale; reload = hand-over only. A branch with no upstream (codex/headless-mode) has
+  nothing to pull. Each app's own tool list and caller-side tools stay old until that app restarts; the answer says so.
+  Studio: "⬆ Update"/"⬆ Reload" pill, checked on load and every 30 min. Owners from before this (no /api/handoff, e.g.
+  the stray `node --eval` pid 106688 of 2026-12-01) get a clear refusal; they must be stopped by hand.
+- Verified: test/update.test.mjs (owner started by the app process, reload to a new pid + old one exits, crash ->
+  replaced, apply gate), failover daemon race (two clients -> one owner), 105/106 suite; live read-only check + reload
+  refusal against the real 106688.
 
 ## Flow UI adapter (2026-11-30)
 

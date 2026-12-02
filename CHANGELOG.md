@@ -3,6 +3,32 @@
 All notable changes to this fork of flow-mcp. The original project is
 [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork's line starts after its 0.3.0.
 
+## 0.8.0 - 2026-12-02
+
+Several apps, one Flow: Codex, Claude Desktop, Claude Code and the panel share one background Flow driver that
+survives any of them closing, and flow-mcp updates itself without closing them.
+
+### Added
+- **Background Flow driver** (`dist/owner.js`, `src/daemon.ts`). The process that owns the Flow tab, the job queue
+  and port 8787 no longer lives inside whichever app started first: the first app that needs Flow starts it in the
+  background, and every app's flow-mcp is a client. It logs to `~/.flow-mcp/owner.log` and stops by itself 10 minutes
+  after the last request (`FLOW_MCP_DAEMON_IDLE_MS`). `FLOW_MCP_DAEMON=0` keeps the old in-process behaviour.
+- **Failover.** When the driver stops, a client starts a new one on its next call or from a light check every 15 s
+  (`FLOW_MCP_OWNER_CHECK_MS`); only the process that binds the port drives Flow, so of several apps trying at once
+  exactly one wins. Only a refused connection counts: a busy driver is never replaced. A call that broke mid-request
+  is resent only if it just reads; anything else says to check Flow before running it again.
+- **`flow_update`**: `check` (free) lists new commits on the branch's upstream and says whether the driver runs the
+  build on disk; `apply` (approved by the user) fast-forwards, runs `npm install` when the dependencies changed,
+  builds, and restarts the driver on the new build; `reload` only restarts the driver. The restart (`/api/handoff`)
+  waits for an empty queue and no call in flight, and the old driver listens again if the new one never answers.
+  Flow Studio has an **⬆ Update / ⬆ Reload** button that appears only when there is something to do.
+- `/api/health` reports `built` (when the running code was built) and `kind` (daemon, app or studio).
+
+### Changed
+- `flow_wait` (and MCP tasks following queued jobs) report a job id the driver has no record of as `unknown`, with a
+  note to check Flow's grid, instead of "finished" with no jobs - the answer that started the 2026-09 double spend.
+- `npm run studio` opens the panel on the background driver when it can, instead of holding it in its own window.
+
 ## 0.7.0 - 2026-12-01
 
 Editing like an editor, choosing the Flow project, packaging for npm, and a readiness pass: tests for the Flow driver, the studio tools and captions, and Windows run end to end.

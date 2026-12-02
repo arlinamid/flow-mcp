@@ -1379,7 +1379,12 @@ function renderStatus(st) {
   const modeBtn = b
     ? `<button type="button" class="pill" id="modeBtn" data-next="${shown === "headless" ? "visible" : "headless"}" title="${esc(b.source === "environment" ? "Set by FLOW_MCP_HEADLESS on the server" : "Tap to switch how the Flow Chrome runs")}">${shown === "headless" ? "◌ Headless" : "▣ Window"}${esc(pending)}</button>`
     : "";
-  $("#status").innerHTML = `<span class="pill"><i class="tally ${cls}"></i>${text}</span>${modeBtn}${renderStatus.plan ? `<span class="pill">${esc(renderStatus.plan)}</span>` : ""}${renderStatus.credits !== undefined ? `<span class="pill">${renderStatus.credits.toLocaleString()} credits</span>` : ""}`;
+  // flow_update: a pill only when something can be updated (a newer flow-mcp on GitHub, or a Flow driver older than the build).
+  const u = renderStatus.update;
+  const upd = u && (u.update_available || u.owner?.stale || u.build?.source_newer)
+    ? `<button type="button" class="pill" id="updateBtn" title="${esc(u.advice.join(" "))}">⬆ ${u.update_available ? `Update${u.version?.upstream && u.version.upstream !== u.version.here ? " " + esc(u.version.upstream) : ""}` : "Reload"}</button>`
+    : "";
+  $("#status").innerHTML = `<span class="pill"><i class="tally ${cls}"></i>${text}</span>${modeBtn}${upd}${renderStatus.plan ? `<span class="pill">${esc(renderStatus.plan)}</span>` : ""}${renderStatus.credits !== undefined ? `<span class="pill">${renderStatus.credits.toLocaleString()} credits</span>` : ""}`;
   $("#hint").innerHTML = f.hint ? `<div class="hint">${esc(f.hint)}</div>` : "";
   $("#pacing").innerHTML = st.pacing ? `<div class="pacing">⏱ ${esc(st.pacing)}</div>` : "";
   const jobs = [...st.jobs].reverse();
@@ -1414,6 +1419,34 @@ $("#status").addEventListener("click", async (e) => {
   }
   poll();
 });
+// Asks once on load and then every 30 minutes (a git fetch each time); older servers have no `update` and stay quiet.
+async function checkUpdate() {
+  try { renderStatus.update = await api("update", { action: "check" }); } catch { renderStatus.update = undefined; }
+  if (renderStatus.update) poll();
+  setTimeout(checkUpdate, 30 * 60_000);
+}
+$("#status").addEventListener("click", async (e) => {
+  const btn = e.target.closest("#updateBtn");
+  const u = renderStatus.update;
+  if (!btn || !u || !guard()) return;
+  const list = (u.commits || []).slice(0, 8).map((c) => "• " + c).join("\n");
+  const ask = u.update_available
+    ? `Update flow-mcp: pull ${u.behind} new commit(s) from ${u.upstream}, build them and restart the Flow driver once the queue is empty?\n\n${list}\n\nThis downloads and runs new code from GitHub. Your apps keep running; restart them later for their new tools.`
+    : "Restart the Flow driver on the build on this computer? It waits for an empty queue and never stops a job.";
+  if (!confirm(ask)) return;
+  btn.disabled = true;
+  btn.textContent = "⬆ Updating…";
+  try {
+    const r = await api("update", { action: u.update_available || u.build?.source_newer ? "apply" : "reload" });
+    toast([...(r.steps || []), r.reloaded === true ? "Flow driver restarted on the new build." : r.note].filter(Boolean).join(" "));
+    renderStatus.update = undefined;
+    setTimeout(async () => { try { renderStatus.update = await api("update", { action: "check" }); } catch {} poll(); }, 4000);
+  } catch (err) {
+    toast(err.message, true);
+    btn.disabled = false;
+  }
+});
+checkUpdate();
 let timer, wasActive = false;
 async function poll(detailed = false) {
   clearTimeout(timer);

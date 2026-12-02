@@ -17,6 +17,32 @@ const MAX_UPLOAD = 200 * 1024 * 1024;
 // owner started before flow_projects existed answered every new tool with a bare 404).
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const STARTED = new Date().toISOString();
+// When the code this process runs was built: dist/server.js as it was when the process started. flow_update compares
+// it with the file on disk now, so an owner left running from an older build can be told apart from a current one.
+const THIS_FILE = fileURLToPath(import.meta.url);
+export const BUILT = statSync(THIS_FILE).mtime.toISOString();
+export const builtOnDisk = (): string | undefined => (existsSync(THIS_FILE) ? statSync(THIS_FILE).mtime.toISOString() : undefined);
+
+// What kind of process owns the port: the background owner (dist/owner.js), an app's own MCP process, or the
+// standalone Studio. Only the background owner may simply exit when it hands over.
+export type OwnerKind = "daemon" | "app" | "studio";
+export type Health = { name?: string; version?: string; pid?: number; started?: string; built?: string; kind?: OwnerKind };
+
+// The port this process serves, while it owns it. Calls in progress and the last request of any kind decide whether
+// the owner may hand over (never in the middle of a call) and when an idle background owner may stop.
+const owned: { server?: ReturnType<typeof createServer>; kind: OwnerKind; core?: Core; inflight: number; lastRequest: number } = {
+  kind: "app",
+  inflight: 0,
+  lastRequest: Date.now(),
+};
+const releaseHooks: Array<() => void> = [];
+/** Called once this process has handed the port to a newer one (a background owner exits; an app's process becomes a client). */
+export const onRelease = (fn: () => void) => void releaseHooks.push(fn);
+export const ownsPort = () => Boolean(owned.server?.listening);
+export const lastRequestAt = () => owned.lastRequest;
+const queueIdle = () => (owned.core as { isIdle?: () => boolean } | undefined)?.isIdle?.() ?? true;
+/** No job queued or generating and no call in progress (the handing-over request itself is not counted). */
+export const ownerIdle = () => queueIdle() && owned.inflight === 0;
 
 const MIME: Record<string, string> = {
   ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".gif": "image/gif",
@@ -102,7 +128,7 @@ export type ServerRole = "owner" | "client" | "none";
 
 // Serves the Studio panel and a JSON API on localhost. Returns "client" when another flow-mcp process already
 // owns the port (that process owns the Flow tab and the queue), "none" when the port is taken by something else.
-export async function startServer(core: Core): Promise<ServerRole> {
+export async function startServer(core: Core, opts: { kind?: OwnerKind } = {}): Promise<ServerRole> {
   mkdirSync(UPLOAD_DIR, { recursive: true });
   const token = loadToken();
   const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
@@ -113,7 +139,8 @@ export async function startServer(core: Core): Promise<ServerRole> {
       if (!allowedHosts.has(req.headers.host ?? "")) return json(res, 403, { error: "Bad host." });
       const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
 
-      if (req.method === "GET" && url.pathname === "/api/health") return json(res, 200, { name: "flow-mcp", version: VERSION, pid: process.pid, started: STARTED });
+      owned.lastRequest = Date.now();
+      if (req.method === "GET" && url.pathname === "/api/health") return json(res, 200, { name: "flow-mcp", version: VERSION, pid: process.pid, started: STARTED, built: BUILT, kind: owned.kind } satisfies Health);
       if (url.pathname === "/favicon.ico") return void res.writeHead(204).end();
       if (req.method === "GET" && url.pathname === "/") {
         // The page carries the token, so it only goes to someone who already has it (#48: it was served to anyone
@@ -136,6 +163,14 @@ export async function startServer(core: Core): Promise<ServerRole> {
 
       if (req.method === "GET" && url.pathname === "/media") return sendMedia(req, res, url.searchParams.get("path") ?? "");
 
+      // Hand the port to a fresh owner started from the code on disk now (flow_update). Refused while a job is queued or
+      // generating or another call is in progress: stopping mid-job could lose a clip that is already paid for.
+      if (req.method === "POST" && url.pathname === "/api/handoff") {
+        const to = await handOff();
+        json(res, 200, { from: { pid: process.pid, built: BUILT }, to });
+        return void res.on("finish", released);
+      }
+
       if (req.method === "POST" && url.pathname === "/api/upload") {
         const name = basename(url.searchParams.get("name") ?? "upload").replace(/[^\w.-]+/g, "_");
         const path = join(UPLOAD_DIR, `${randomBytes(4).toString("hex")}-${name}`);
@@ -145,10 +180,16 @@ export async function startServer(core: Core): Promise<ServerRole> {
 
       const method = url.pathname.match(/^\/api\/(\w+)$/)?.[1] as keyof Core | undefined;
       if (req.method === "POST" && method && typeof core[method] === "function") {
-        const raw = (await readBody(req, 1024 * 1024)).toString() || "{}";
-        const shape = (shapes as Record<string, z.ZodRawShape>)[method];
-        const args = shape ? z.object(shape).parse(JSON.parse(raw)) : undefined;
-        return json(res, 200, await (core[method] as (a: unknown) => Promise<unknown>)(args));
+        owned.inflight++;
+        try {
+          const raw = (await readBody(req, 1024 * 1024)).toString() || "{}";
+          const shape = (shapes as Record<string, z.ZodRawShape>)[method];
+          const args = shape ? z.object(shape).parse(JSON.parse(raw)) : undefined;
+          return json(res, 200, await (core[method] as (a: unknown) => Promise<unknown>)(args));
+        } finally {
+          owned.inflight--;
+          owned.lastRequest = Date.now();
+        }
       }
       // An /api/<method> this process does not have: the caller is newer than this owner. Say so in words.
       if (method) return json(res, 404, { error: "Not found.", unknown_method: method, owner: { version: VERSION, pid: process.pid, started: STARTED } });
@@ -170,6 +211,7 @@ export async function startServer(core: Core): Promise<ServerRole> {
   if (listening) {
     mkdirSync(HOME_DIR, { recursive: true });
     writeFileSync(TOKEN_FILE, token, { mode: 0o600 });
+    Object.assign(owned, { server, kind: opts.kind ?? "app", core, lastRequest: Date.now() });
     return "owner";
   }
   // The port is taken. Who has it matters enormously: becoming a second LOCAL core means two processes drive the same
@@ -190,4 +232,44 @@ export async function startServer(core: Core): Promise<ServerRole> {
   // Never confirmed, but something holds the port and it is most likely a busy sibling. Defer to it: a client whose
   // calls fail loudly is far better than a second process silently spending the user's credits.
   return "client";
+}
+
+// ---- Handing the port over -------------------------------------------------------------------------------------------
+// The successor is a background owner (dist/owner.js) started from whatever is built on disk now, so new code takes over
+// the Flow tab without any app restarting. This process stops listening first (the port must be free for the successor
+// to bind it), waits for the successor to answer, and listens again if it never does: the port is never left empty.
+let handing: Promise<Health> | undefined;
+
+export function handOff(): Promise<Health> {
+  return (handing ??= (async () => {
+    const server = owned.server;
+    if (!server?.listening) throw new Error("This process does not own the flow-mcp port, so it has nothing to hand over.");
+    if (!queueIdle()) throw new Error("Jobs are queued or generating in Flow. The Flow driver restarts on the new code once the queue is empty: call again then.");
+    if (owned.inflight > 0) throw new Error(`${owned.inflight} call(s) are still running on the Flow driver (a download, a character, a wait...). Try again in a moment.`);
+    const { startOwner } = await import("./daemon.js");
+    // close() frees the port at once; its callback waits for every open connection, the hand-over request included, so
+    // waiting for it would deadlock. Idle keep-alive connections are dropped so they cannot reach the old owner.
+    server.close();
+    server.closeIdleConnections();
+    const next = await startOwner({ notPid: process.pid });
+    if (next) return next;
+    // Nobody took over: serve again. Another process may have bound the port in between, which is fine too.
+    await new Promise<void>((ok) => {
+      server.once("error", () => ok());
+      server.listen(PORT, "127.0.0.1", () => ok());
+    });
+    throw new Error(`A new Flow driver did not start (see ${join(HOME_DIR, "owner.log")}); this process (pid ${process.pid}) keeps driving Flow.`);
+  })().finally(() => (handing = undefined)));
+}
+
+function released(): void {
+  owned.server = undefined;
+  for (const fn of releaseHooks) fn();
+}
+
+/** Hand over from inside this process (flow_update run on the owner itself, e.g. from the panel), then let go. */
+export async function handOffHere(): Promise<Health> {
+  const to = await handOff();
+  released();
+  return to;
 }

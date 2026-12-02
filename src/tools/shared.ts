@@ -225,13 +225,13 @@ export async function gated(
   message: string,
   onDecline: string,
   work: () => Promise<CallToolResult>,
-  needsFlag?: { acknowledged: boolean | undefined; ask: string },
+  needsFlag?: { acknowledged: boolean | undefined; ask: string; flag?: string },
 ): Promise<CallToolResult | InputRequiredResult> {
   const verdict = approval(server, ctx, "approve", message);
   if (verdict === "declined") return declined(onDecline);
   if (typeof verdict === "object") return verdict;
   if (verdict === "unsupported" && needsFlag && needsFlag.acknowledged !== true) {
-    return reply(Promise.reject(new Error(`${needsFlag.ask} This app shows no approval prompts, so ask the user first and call again with acknowledge_cost: true.`)));
+    return reply(Promise.reject(new Error(`${needsFlag.ask} This app shows no approval prompts, so ask the user first and call again with ${needsFlag.flag ?? "acknowledge_cost"}: true.`)));
   }
   return work();
 }

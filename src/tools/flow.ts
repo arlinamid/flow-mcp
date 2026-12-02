@@ -40,6 +40,32 @@ export function register(server: McpServer, { core, studio, track }: ToolContext
     (args, ctx) => reply(patient("flow_browser", core.browser(args), ctx)),
   );
 
+  server.registerTool(
+    "flow_update",
+    {
+      title: "Update flow-mcp",
+      description:
+        "Check for a newer flow-mcp on GitHub and install it without closing any app. action 'check' (default, free, changes nothing) lists the new commits and says whether the Flow driver runs the build on disk. 'apply' pulls (fast-forward only; refused over uncommitted changes), runs npm install when the dependencies changed, builds, and restarts the Flow driver on the new build: the user approves that first, because it downloads and runs new code. 'reload' only restarts the Flow driver on what is built here. The restart waits for an empty queue: it never stops a job. Afterwards each app's own tool list and the tools that run in it (captions, narration, previs, checks) still need that app restarted.",
+      inputSchema: z.object(shapes.update),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (args, ctx) => {
+      if (args.action !== "apply") return background(server, ctx, "flow_update", 2000, () => core.update(args));
+      const info = (await core.update({ action: "check" }).catch(() => undefined)) as { upstream?: string; behind?: number; commits?: string[] } | undefined;
+      const what = info?.behind
+        ? `pull ${info.behind} new commit(s) from ${info.upstream} (${info.commits?.slice(0, 5).join("; ")}${(info.commits?.length ?? 0) > 5 ? "; ..." : ""}), install and build them`
+        : "build what is here";
+      return gated(
+        server,
+        ctx,
+        `Update flow-mcp: ${what}, then restart the Flow driver on the new build once the queue is empty. This downloads and runs new code from GitHub. Go ahead?`,
+        "Not updated. Nothing was changed.",
+        () => background(server, ctx, "flow_update", 3000, () => core.update(args)),
+        { acknowledged: args.acknowledge, ask: "Updating pulls and runs new code.", flag: "acknowledge" },
+      );
+    },
+  );
+
   track(
     server.registerTool(
       "flow_generate",

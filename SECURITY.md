@@ -15,7 +15,9 @@ yourself. Anyone who can run code as your user can use that signed-in session an
 could with any browser profile. flow-mcp never asks for, stores or types your Google password.
 
 - **Studio panel:** a local web server on `127.0.0.1:8787`. The page and tool routes need the token from
-  `~/.flow-mcp/token`. The unauthenticated `/api/health` route reports the process version, PID and start time.
+  `~/.flow-mcp/token`. The unauthenticated `/api/health` route reports the process version, PID, start time, build time and kind. The
+  server runs in a background process (the Flow driver) started by the first app that needs Flow; it stops 10 minutes
+  after the last app has gone. `/api/handoff`, which restarts it on a newer build, needs the token like every other route.
   Requests with a foreign `Host` header are refused. Keep that port on loopback.
 - **Spending:** generating video, editing, extending and continuing spend Flow credits. In apps that support approval
   prompts, you approve every spend yourself. Elsewhere, `max_credits` caps each job, and edits need an explicit
@@ -26,6 +28,9 @@ could with any browser profile. flow-mcp never asks for, stores or types your Go
 - **Keys:** a Google AI Studio key (optional, for narration) is stored in `~/.flow-mcp/gemini-key` with owner-only
   permissions. It is entered in the panel and never passes through the AI assistant.
 - **Uploads:** flow-mcp never answers Flow's "Rights to use this video" question for you.
+- **Updates:** `flow_update` runs `git fetch` to check, and only after you approve it, `git pull --ff-only`, `npm install`
+  (only when the dependencies changed) and `npm run build` from the branch your copy already follows. Nothing updates
+  by itself, and the panel's Update button asks first too.
 
 ## Supported versions
 

@@ -1,6 +1,7 @@
 import type { Core, LocalCore } from "./core.js";
 import { errorCode, OwnerUnreachable, RemoteCore } from "./remote.js";
-import { PORT, startServer, type ServerRole } from "./server.js";
+import { connectOrStart } from "./daemon.js";
+import { onRelease, PORT, type ServerRole } from "./server.js";
 
 // Several apps start flow-mcp at once (Claude Desktop, Codex, Claude Code...). One process owns port 8787, the Flow tab
 // and the job queue; every other process is a client that forwards its calls there. The roles used to be fixed at
@@ -8,8 +9,8 @@ import { PORT, startServer, type ServerRole } from "./server.js";
 // sat free. Now a client takes the port over: on a call that finds nobody listening, and from a light background check
 // so the Studio panel comes back even when no tool is being called.
 //
-// The double-spend rule still holds (2026-09-20: two LOCAL drivers, one shot paid twice). A client only becomes the
-// driver when it BINDS the port, and the port is free only once the old owner is gone; a busy or slow owner still holds
+// The double-spend rule still holds (2026-09-20: two LOCAL drivers, one shot paid twice). A client only starts a driver
+// (normally the background owner, src/daemon.ts) when the port is FREE, and only the process that BINDS it drives Flow, and the port is free only once the old owner is gone; a busy or slow owner still holds
 // it. Binding is atomic, so of several clients trying at once exactly one wins and the others forward to it.
 
 // Safe to send again after the owner died mid-call: they only read. Anything else may already have queued work.
@@ -22,14 +23,18 @@ export function failoverCore(local: LocalCore, initial: ServerRole): Core {
   let role = initial;
   let pending: Promise<ServerRole> | undefined;
 
+  // A background owner started from the code on disk now (src/daemon.ts), or this process itself when none can start.
   const takeOver = (): Promise<ServerRole> =>
-    (pending ??= startServer(local)
+    (pending ??= connectOrStart(local)
       .then((next) => {
-        if (next !== "client") console.error(`flow-mcp: the process that drove Flow stopped; this process (pid ${process.pid}) drives Flow now.`);
+        if (next === "owner") console.error(`flow-mcp: the process that drove Flow stopped; this process (pid ${process.pid}) drives Flow now.`);
         role = next;
         return next;
       })
       .finally(() => (pending = undefined)));
+
+  // This process owned the port and handed it to a newer build (flow_update): from now on it forwards like any client.
+  onRelease(() => (role = "client"));
 
   if (CHECK_MS > 0) {
     // Only a refused connection counts: a timeout means the owner is busy, never that it is gone.

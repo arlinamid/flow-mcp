@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { panelInbox, panelMark, panelMessages, panelPost, panelReply } from "./panel.js";
 import { captionPreviewHere, captionSetupHere, captionsHere, narrateHere, presenterHere, promptCheckHere, blockingHere, storyboardHere, qcHere, deliverHere, gradeHere, autocutHere, brollHere, musicFitHere, clipReviewHere, platformsHere, transcribeHere, voicesHere, type Core } from "./core.js";
 import { PORT, TOKEN_FILE } from "./server.js";
+import { updateHere } from "./update.js";
 
 // The owner process could not be reached. `sent` says whether the request may have reached it: false only when the
 // connection was refused (nothing listens on the port any more, so nothing was done), true when it broke mid-call (the
@@ -76,6 +77,8 @@ export class RemoteCore implements Core {
   blocking = blockingHere;
   storyboard = storyboardHere;
   narrate = narrateHere;
+  // git, npm and the build run here; the owner is then asked to hand over (it may be older code than this process).
+  update = updateHere;
   new_project = (a: unknown) => call("new_project", a);
   projects = () => call("projects", {});
   open_project = (a: unknown) => call("open_project", a);

@@ -263,10 +263,16 @@ The panel ships with the repo but is not started for you: run `npm run studio` w
 Opening `studio/index.html` as a plain file does nothing; the page needs the server behind it, and
 says so in red if you try.
 
-Claude's own process serves the same panel while it runs. Whichever process starts first owns the
-Chrome tab and the job queue; the other talks to it over a local API, so Claude and the panel always
-agree on what is running. That API listens on 127.0.0.1 only and needs a token
-(`~/.flow-mcp/token`, kept across restarts).
+### One Flow driver for every app
+
+Codex, Claude Desktop, Claude Code and the panel can all use flow-mcp at the same time. One background process,
+the **Flow driver** (`dist/owner.js`), owns the Flow Chrome tab, the job queue and the panel's server on port 8787.
+The flow-mcp that each app starts is a client of it, so every app and the panel agree on what is running, and two
+apps can never queue the same paid clip separately. The first app that needs Flow starts the driver. If it stops, the
+next call (or a check every 15 s) starts a new one, and when several apps try at once only one wins. The driver stops
+by itself 10 minutes after the last app has gone, and logs to `~/.flow-mcp/owner.log`. The local API listens on
+127.0.0.1 only and needs a token (`~/.flow-mcp/token`, kept across restarts).
+`FLOW_MCP_DAEMON=0` goes back to the old behaviour, where the first app's own process drives Flow.
 
 The panel page itself also needs the token: open it from **Flow Studio** (which opens the right link)
 or from the `studio` link `flow_status` returns. The browser then remembers it in a cookie, and plain
@@ -291,6 +297,7 @@ VS Code Copilot and others) find them on their own; in other apps the assistant 
 | `flow_open_project` | Open a project by id, address or exact title (optionally renaming it) and make it the one every job goes into; queued jobs keep the project they were queued in |
 | `flow_new_project` | Create an empty Flow project (optionally named), open it and work in it |
 | `flow_browser` | Show or switch the Flow Chrome between a visible window and headless (saved; restarts only when the queue is idle) |
+| `flow_update` | Check GitHub for a newer flow-mcp; `apply` pulls, installs, builds and restarts the Flow driver on it without closing any app (the user approves; waits for an empty queue). Also a button in the Studio header |
 | `flow_skills` | Workflow guides for short films, UGC ads, captions, image batches, narration and delivery, for apps without MCP skills support |
 | `flow_generate` | Queue scenes: prompt, image or video, model, aspect, duration, resolution, variants, first/last frame, reference images, reference videos (`reference_videos`: edit a trimmed part, or copy its motion, camera move or blocking), `cuts`, `max_credits` cap. Returns `advice` from the prompt check |
 | `flow_wait` | Wait for jobs, or for the task id of a slow call; returns file paths and results. Answers within about 40 s, so call again until `finished` is true |
@@ -365,7 +372,9 @@ key → Save key**. It's checked with Google before it's saved, and stored only 
   `FLOW_MCP_HOME`, `FLOW_MCP_CDP_PORT` (9333), `FLOW_MCP_CHROME`, `FLOW_MCP_HEADLESS` (1/0, overrides the saved
   browser mode), `FLOW_MCP_PAUSE_MIN_S`, `FLOW_MCP_PAUSE_MAX_S`, `FLOW_MCP_PATIENCE_MS` (how long a call waits before
   answering `still_working`, default 45000), `FLOW_MCP_FFMPEG` / `FLOW_MCP_FFPROBE` (which ffmpeg to use; the install
-  scripts set them), `FLOW_MCP_WHISPER` / `FLOW_MCP_WHISPER_VAD` (whisper.cpp; `install-whisper.ps1` sets them).
+  scripts set them), `FLOW_MCP_WHISPER` / `FLOW_MCP_WHISPER_VAD` (whisper.cpp; `install-whisper.ps1` sets them), `FLOW_MCP_DAEMON` (0 =
+  no background Flow driver), `FLOW_MCP_DAEMON_IDLE_MS` (how long the driver stays with no app, default 600000),
+  `FLOW_MCP_OWNER_CHECK_MS` (how often an app checks the driver is there, default 15000; 0 = never).
 
 ## Testing
 
@@ -399,7 +408,8 @@ Nothing touches Google Flow or spends credits. Tests that need ffmpeg or Google 
 | *"Flow shows its agent-first composer"* | Some accounts get a Flow layout with no generation-settings button. flow-mcp cannot drive it yet (see Known limits); nothing is spent |
 | Jobs land in the wrong Flow project | Pick the project with `flow_projects` and `flow_open_project`; queued jobs keep the project they were queued in |
 | Captions: *"Captions need whisper.cpp"* | Mac: `brew install whisper-cpp`. Windows: `powershell -ExecutionPolicy Bypass -File scripts/install-whisper.ps1` |
-| *"The flow-mcp process that drives the Flow window ... is older than this one"* | Another flow-mcp (usually the one your AI app started) owns the Flow window and was started before an update. Fully quit and reopen that app (or stop a running Flow Studio) so it loads the new code |
+| *"The flow-mcp process that drives the Flow window ... is older than this one"* | The Flow driver was started before an update. Press **⬆ Reload** in Flow Studio, or ask for `flow_update` with `action: "reload"`; it restarts the driver on the new build once the queue is empty. A driver from before 0.8.0 cannot do that: quit and reopen the app that started it, or stop that process |
+| A new tool from an update is missing in one app | The Flow driver updates without restarts, but each app's own list of tools only reloads when that app restarts. Quit and reopen it |
 | Which ffmpeg is used, and is it new enough? | Windows: `powershell -ExecutionPolicy Bypass -File scripts/install-ffmpeg.ps1 -Check` (installs nothing; lists missing filters) |
 
 ### Known limits
@@ -419,8 +429,14 @@ These work in code and in tests, but have not yet been seen working end to end i
 
 ## Updating
 
-Tell your assistant: *"Update Flow MCP: in my flow-mcp folder, run git pull, then npm install, then npm run
-build."* Then fully quit and reopen your assistant app so it loads the new version.
+Ask your assistant to *"update Flow MCP"*: `flow_update` lists what is new on GitHub, and after you approve it, pulls
+it, installs what changed, builds it and restarts the Flow driver on the new build once nothing is queued. Flow
+Studio shows a **⬆ Update** button when a new version is waiting, and does the same. No app has to close. Quit and
+reopen your apps later, when it suits you, to get any new tools in their lists.
+
+`flow_update` pulls the branch your copy follows (normally `main`) and only fast-forwards: it refuses over
+uncommitted changes. By hand, in the `flow-mcp` folder: `git pull`, `npm install`, `npm run build`, then
+`flow_update` with `action: "reload"` (or restart your apps).
 
 ---
 

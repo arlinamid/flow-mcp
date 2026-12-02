@@ -3,6 +3,9 @@
 // call. No Flow, no Chrome, no git pull: only tools that never touch Flow, and update's read-only check.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { mcpClient, scratch } from "./helpers.mjs";
 
 const health = (port) =>
@@ -43,6 +46,15 @@ test("background owner: started by the first app process, reloaded by flow_updat
     assert.ok(first.built, "health says which build it runs");
     owners.push(first.pid);
     assert.equal((await mcp.call("flow_techniques", {})).isError, false);
+
+    // The driver kept the app's environment (its log is in the scratch home) and the environment file is gone.
+    assert.match(readFileSync(join(s.home, "owner.log"), "utf8"), new RegExp(`owner ${first.pid}: driving Flow`));
+    assert.deepEqual(readdirSync(s.home).filter((f) => f.startsWith("owner-env-")), []);
+    if (process.platform === "win32") {
+      // Started through WMI, so it is outside the app's job object and outlives the app (packaged apps run in one).
+      const parent = execFileSync("powershell.exe", ["-NoProfile", "-Command", `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${first.pid}"; (Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)").Name`], { encoding: "utf8" }).trim();
+      assert.equal(parent, "WmiPrvSE.exe", "the driver was started by the WMI service, not by the app's process");
+    }
 
     // The read-only check knows about the owner and the build, and changes nothing.
     const check = await mcp.call("flow_update", { action: "check" });

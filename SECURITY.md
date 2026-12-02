@@ -18,6 +18,8 @@ could with any browser profile. flow-mcp never asks for, stores or types your Go
   `~/.flow-mcp/token`. The unauthenticated `/api/health` route reports the process version, PID, start time, build time and kind. The
   server runs in a background process (the Flow driver) started by the first app that needs Flow; it stops 10 minutes
   after the last app has gone. `/api/handoff`, which restarts it on a newer build, needs the token like every other route.
+  On Windows it is started through WMI, and the starting app's environment is handed to it in a file in `~/.flow-mcp`
+  (owner-only permissions) that it deletes as soon as it has read it.
   Requests with a foreign `Host` header are refused. Keep that port on loopback.
 - **Spending:** generating video, editing, extending and continuing spend Flow credits. In apps that support approval
   prompts, you approve every spend yourself. Elsewhere, `max_credits` caps each job, and edits need an explicit

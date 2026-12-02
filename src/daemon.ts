@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, statSync, renameSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOME_DIR } from "./chrome.js";
@@ -30,26 +30,52 @@ export async function probe(timeoutMs = 3000): Promise<Probe> {
   }
 }
 
+// Windows: through WMI (Win32_Process.Create), so the driver's parent is the WMI service and it is NOT in the starting
+// app's job object. Packaged apps (Claude Desktop, Codex) run in a job and Windows ends every process in it when the
+// app closes - a plain detached spawn died with Claude Desktop on 2026-12-02. The environment goes over in a file the
+// driver reads and deletes before anything else (WMI starts it with the user's default environment instead).
+// FLOW_MCP_OWNER_WMI=0 uses the plain spawn.
+async function spawnOutsideJob(): Promise<boolean> {
+  const envFile = join(HOME_DIR, `owner-env-${process.pid}-${Date.now()}.json`);
+  writeFileSync(envFile, JSON.stringify(process.env), { mode: 0o600 });
+  const command = `"${process.execPath}" "${OWNER_JS}" --env "${envFile}"`;
+  const created = await new Promise<boolean>((ok) => {
+    // The command line goes in through an environment variable, so no quoting can break the PowerShell line.
+    const ps = spawn(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", "(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:FLOW_MCP_OWNER_CMD }).ReturnValue"],
+      { windowsHide: true, env: { ...process.env, FLOW_MCP_OWNER_CMD: command }, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    let out = "";
+    ps.stdout.on("data", (d) => (out += d));
+    ps.on("error", () => ok(false));
+    ps.on("close", (code) => ok(code === 0 && out.trim() === "0"));
+  });
+  if (!created) rmSync(envFile, { force: true });
+  else setTimeout(() => rmSync(envFile, { force: true }), 60_000).unref(); // the driver deletes it at once; this is a backstop
+  return created;
+}
+
+function spawnDetached(onExit: () => void): void {
+  const log = openSync(OWNER_LOG, "a");
+  try {
+    const child = spawn(process.execPath, [OWNER_JS], { detached: true, stdio: ["ignore", log, log], windowsHide: true, env: process.env });
+    child.once("exit", onExit);
+    child.once("error", onExit);
+    child.unref();
+  } finally {
+    closeSync(log);
+  }
+}
+
 /** Starts a background owner from the code on disk and waits until a flow-mcp (other than `notPid`) answers. */
 export async function startOwner({ notPid, timeoutMs = 25_000 }: { notPid?: number; timeoutMs?: number } = {}): Promise<Health | null> {
   mkdirSync(HOME_DIR, { recursive: true });
   // One log, kept short: the previous one is kept as owner.log.1.
   if (existsSync(OWNER_LOG) && statSync(OWNER_LOG).size > 2 * 1024 * 1024) renameSync(OWNER_LOG, `${OWNER_LOG}.1`);
-  const log = openSync(OWNER_LOG, "a");
   let exited = false;
-  try {
-    const child = spawn(process.execPath, [OWNER_JS], {
-      detached: true,
-      stdio: ["ignore", log, log],
-      windowsHide: true,
-      env: process.env,
-    });
-    child.once("exit", () => (exited = true));
-    child.once("error", () => (exited = true));
-    child.unref();
-  } finally {
-    closeSync(log);
-  }
+  const viaWmi = process.platform === "win32" && process.env.FLOW_MCP_OWNER_WMI !== "0" && (await spawnOutsideJob());
+  if (!viaWmi) spawnDetached(() => (exited = true));
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const p = await probe(2000);

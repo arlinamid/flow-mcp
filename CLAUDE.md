@@ -193,6 +193,16 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
   nothing to pull. Each app's own tool list and caller-side tools stay old until that app restarts; the answer says so.
   Studio: "⬆ Update"/"⬆ Reload" pill, checked on load and every 30 min. Owners from before this (no /api/handoff, e.g.
   the stray `node --eval` pid 106688 of 2026-12-01) get a clear refusal; they must be stopped by hand.
+- WINDOWS JOB OBJECTS (found 2026-12-02 on the first Claude Desktop restart): Claude Desktop and Codex are MSIX apps
+  and run in a job object; every child, `detached` or not, is in it (IsProcessInJob = True) and Windows ends the whole
+  job when the app exits - the driver 153240 died with the force-closed Claude. daemon.ts spawnOutsideJob starts
+  owner.js through PowerShell Invoke-CimMethod Win32_Process Create (parent WmiPrvSE.exe, in a job = False), command
+  line passed via an env var; WMI gives the user's DEFAULT environment, so process.env goes over in
+  <HOME>/owner-env-*.json (0600), which owner.ts reads, applies and deletes BEFORE its dynamic imports (HOME_DIR, PORT,
+  ffmpeg paths are read at import time). No stdio there, so owner.ts appends to owner.log itself (+ uncaughtException).
+  FLOW_MCP_OWNER_WMI=0 = plain detached spawn. A running pre-fix driver needs TWO reloads to get out (its own loaded
+  daemon.js still spawns plainly). Live: 180164 (in job) -> 123404 -> 114584 (WmiPrvSE, not in a job). Test asserts
+  the parent is WmiPrvSE.exe on Windows. 0.8.0's "survives any app closing" was untrue on Windows until this.
 - Verified: test/update.test.mjs (owner started by the app process, reload to a new pid + old one exits, crash ->
   replaced, apply gate), failover daemon race (two clients -> one owner), 105/106 suite; live read-only check + reload
   refusal against the real 106688.

@@ -270,7 +270,8 @@ the **Flow driver** (`dist/owner.js`), owns the Flow Chrome tab, the job queue a
 The flow-mcp that each app starts is a client of it, so every app and the panel agree on what is running, and two
 apps can never queue the same paid clip separately. The first app that needs Flow starts the driver. If it stops, the
 next call (or a check every 15 s) starts a new one, and when several apps try at once only one wins. The driver stops
-by itself 10 minutes after the last app has gone, and logs to `~/.flow-mcp/owner.log`. The local API listens on
+by itself 10 minutes after the last app has gone, and logs to `~/.flow-mcp/owner.log`. On Windows it is started
+through WMI, so closing the app that happened to start it (packaged apps run in a Windows job) does not end it. The local API listens on
 127.0.0.1 only and needs a token (`~/.flow-mcp/token`, kept across restarts).
 `FLOW_MCP_DAEMON=0` goes back to the old behaviour, where the first app's own process drives Flow.
 

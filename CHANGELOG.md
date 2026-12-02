@@ -3,6 +3,16 @@
 All notable changes to this fork of flow-mcp. The original project is
 [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork's line starts after its 0.3.0.
 
+## 0.8.1 - 2026-12-02
+
+### Fixed
+- **On Windows the background Flow driver died with the app that started it.** Packaged apps (Claude Desktop, Codex)
+  run inside a Windows job object, and Windows ends every process in it when the app closes, detached or not: closing
+  Claude Desktop took the driver down, and a clip being made at that moment would have lost its download (failover
+  then started a new driver). The driver is now started through WMI, so it sits outside any app's job and outlives
+  the app; the app's environment reaches it in a file that it reads and deletes on start. `FLOW_MCP_OWNER_WMI=0` uses
+  the plain detached start. The driver now writes `~/.flow-mcp/owner.log` itself, crashes included.
+
 ## 0.8.0 - 2026-12-02
 
 Several apps, one Flow: Codex, Claude Desktop, Claude Code and the panel share one background Flow driver that

@@ -1,6 +1,6 @@
 {
   "name": "flow-mcp",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "MCP 2.0 server that drives Google Flow with your own credits: shots, stills, characters, previs (storyboards, 3D blocking), narration, captions, editing and delivery, plus a Studio panel connected to Claude",
   "keywords": [
     "mcp",

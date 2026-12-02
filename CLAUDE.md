@@ -163,6 +163,20 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
 - The panel's Finish tools were run through its /api (grade, autocut, music_fit, qc, deliver; broll directly with a clip
   that has speech): all work. The buttons themselves were not clicked: the user was using the browser pane.
 
+## Owner failover (2026-12-02, the user's call: "several clients")
+
+- Codex, Claude Desktop and Claude Code each start dist/index.js; one process owns 8787 (Flow tab + queue), the rest are
+  clients. Roles used to be fixed at startup, so when the owner stopped (here: a stray `node --eval startServer` process),
+  every client failed until its app restarted. src/failover.ts wraps the core in a Proxy: a client whose call is REFUSED
+  (OwnerUnreachable, sent=false) runs startServer again; whoever binds the port drives Flow, the rest forward to it.
+  A background health check (FLOW_MCP_OWNER_CHECK_MS, default 15 s, 0 = off) does the same when nobody calls, so the
+  panel comes back. Only ECONNREFUSED counts: a timeout = a busy owner, never a takeover (the 2026-09-20 double spend).
+- A call that broke MID-REQUEST (sent=true) is resent only if read-only (status, wait, assets...); anything else answers
+  "check Flow with flow_assets before running it again". LocalCore.wait reports job ids it never had as status "unknown"
+  with that note, instead of "finished" with no jobs.
+- test/failover.test.mjs: stray owner + clients, owner killed -> next call works on a new owner; two idle clients ->
+  exactly one takes the port, both work. Clients started from older code still have no failover until their app restarts.
+
 ## Flow UI adapter (2026-11-30)
 
 - `src/flow-ui.ts` holds EVERY way the driver finds Flow's UI: role + accessible-name locators as named functions

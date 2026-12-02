@@ -808,6 +808,9 @@ export const VOICES = [
 
 const BUSY = "A generation is running in the Flow tab. Wait for it to finish (flow_wait), then retry.";
 
+const LOST_JOB =
+  "This flow-mcp process has no record of this job: the process that queued it stopped or restarted. Flow may have made it (and charged for it): look at the project with flow_assets before running it again.";
+
 export class LocalCore implements Core {
   private queue: JobQueue = new JobQueue(async (job) => {
     setJobProject(job.project);
@@ -939,10 +942,14 @@ export class LocalCore implements Core {
       await new Promise((r) => setTimeout(r, 3000));
     }
     const jobs = pick();
+    // A job id this queue never had was queued by another flow-mcp process that has since stopped (this one took over
+    // the port) or restarted. Saying "finished" with no jobs would read as "nothing happened", while Flow may well have
+    // made it and charged for it: the 2026-09-20 double spend began with exactly that empty answer.
+    const unknown = (job_ids ?? []).filter((id) => !this.queue.get(id));
     return {
       finished: jobs.every((j) => j.status !== "queued" && j.status !== "running"),
       pacing: this.queue.pausedReason,
-      jobs: jobs.map(jobView),
+      jobs: [...jobs.map(jobView), ...unknown.map((id) => ({ id, status: "unknown", note: LOST_JOB }))],
     };
   }
 

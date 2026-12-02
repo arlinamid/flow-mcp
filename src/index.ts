@@ -6,7 +6,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
 import { installTasks } from "./tasks.js";
 import { LocalCore, type Core } from "./core.js";
-import { RemoteCore } from "./remote.js";
+import { failoverCore } from "./failover.js";
 import { startServer, studioUrl } from "./server.js";
 import * as castTools from "./tools/cast.js";
 import * as flowTools from "./tools/flow.js";
@@ -19,7 +19,8 @@ import * as studioTools from "./tools/studio.js";
 
 const local = new LocalCore();
 const role = await startServer(local);
-const core: Core = role === "client" ? new RemoteCore() : local;
+// A client takes the port over when the owner stops (src/failover.ts), so it never needs its app restarted.
+const core: Core = failoverCore(local, role);
 const studio = role === "none" ? undefined : studioUrl();
 
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;

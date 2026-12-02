@@ -3,13 +3,35 @@ import { panelInbox, panelMark, panelMessages, panelPost, panelReply } from "./p
 import { captionPreviewHere, captionSetupHere, captionsHere, narrateHere, presenterHere, promptCheckHere, blockingHere, storyboardHere, qcHere, deliverHere, gradeHere, autocutHere, brollHere, musicFitHere, clipReviewHere, platformsHere, transcribeHere, voicesHere, type Core } from "./core.js";
 import { PORT, TOKEN_FILE } from "./server.js";
 
+// The owner process could not be reached. `sent` says whether the request may have reached it: false only when the
+// connection was refused (nothing listens on the port any more, so nothing was done), true when it broke mid-call (the
+// owner may have started the work, and spent credits, before it died).
+export class OwnerUnreachable extends Error {
+  constructor(readonly sent: boolean, cause: unknown) {
+    super(`The flow-mcp process that drives Flow could not be reached (${sent ? "it stopped during the call" : "nothing listens on port " + PORT}).`, { cause });
+  }
+}
+
+export const errorCode = (err: unknown): string | undefined => {
+  for (let e: unknown = err; e && typeof e === "object"; e = (e as { cause?: unknown }).cause) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return undefined;
+};
+
 // Used when another flow-mcp process (Studio or a second Claude client) already owns the Flow tab and queue.
 async function call(method: string, args: unknown): Promise<unknown> {
-  const res = await fetch(`http://127.0.0.1:${PORT}/api/${method}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-flow-token": readFileSync(TOKEN_FILE, "utf8").trim() },
-    body: JSON.stringify(args ?? {}),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`http://127.0.0.1:${PORT}/api/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-flow-token": readFileSync(TOKEN_FILE, "utf8").trim() },
+      body: JSON.stringify(args ?? {}),
+    });
+  } catch (err) {
+    throw new OwnerUnreachable(errorCode(err) !== "ECONNREFUSED", err);
+  }
   const data = (await res.json()) as { error?: string; unknown_method?: string; owner?: { version?: string; pid?: number; started?: string } };
   if (res.status === 404 && (data.unknown_method || data.error === "Not found.")) {
     // The process that owns the Flow window was started from older code than this one (often the AI app's own
